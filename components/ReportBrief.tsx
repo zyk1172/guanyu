@@ -13,7 +13,7 @@ export default function ReportBrief({ reading, language }: { reading: ReportRead
           <div key={index}>
             <p><ReportText>{paragraph.text}</ReportText></p>
             {paragraph.evidence.length ? (
-              <details className="report-paragraph-evidence">
+              <details className="report-paragraph-evidence" suppressHydrationWarning>
                 <summary>{copy('inspectEvidence')}</summary>
                 <ul className="report-source-notes space-y-4">
                   {paragraph.evidence.map((evidence, findingIndex) => (

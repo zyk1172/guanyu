@@ -973,13 +973,13 @@ export default function AnalysisResultView({ result: rawResult, reading, reportA
             <ReportBrief reading={reading} language={reportLanguage} />
             {auditId && <ButtonLink variant="secondary" href="#report-followup">{getReportText('readerFollowup', reportLanguage)}</ButtonLink>}
             {relatedCoverage}
-            <details className="workspace-disclosure">
+            <details className="workspace-disclosure" suppressHydrationWarning>
               <summary>{exportLabel}</summary>
               <div>
                 <DownloadButton report={result} originalContent={originalContent} qaMessages={qaMessages} auditId={isQuick(result) ? undefined : auditId} canGenerateCard={canUpdateVerification} />
               </div>
             </details>
-            <details ref={fullReport} id="report-complete-review" data-reading-section={fullReviewLabel} className="workspace-disclosure">
+            <details ref={fullReport} id="report-complete-review" data-reading-section={fullReviewLabel} className="workspace-disclosure" suppressHydrationWarning>
               <summary>{fullReviewLabel}</summary>
               <div className="space-y-4 sm:space-y-5">
                 {reportActions}
