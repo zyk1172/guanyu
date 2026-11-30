@@ -189,7 +189,8 @@ export function normalizeOnlineVerification(parsed: any, factCheckSources: Await
     const candidateUrl = normalizeSourceUrl(source?.url);
     const observed = observedSources.get(candidateUrl);
     const title = String(observed?.title || source?.title || '').trim();
-    const url = observed?.url || '';
+    const url = observed ? candidateUrl : '';
+    const sourcePage = observed ? /^#page=([1-9]\d{0,5})$/u.exec(new URL(observed.url).hash)?.[1] : undefined;
     const retrievedAs = observed ? (observed.provider === 'webpage' ? 'page' : 'search') : undefined;
     const relevance = String(source?.relevance || source?.snippet || source?.note || '').trim();
     const note = String(source?.note || source?.snippet || '').trim();
@@ -212,6 +213,7 @@ export function normalizeOnlineVerification(parsed: any, factCheckSources: Await
       evidenceGrade: normalizeEvidenceGrade(source?.evidenceGrade || source?.evidence_grade || 'C'),
       note,
       retrievedAs,
+      sourcePage,
       excerpt: retrievedAs === 'page' && allowExternalVerification ? note : undefined,
     };
   };

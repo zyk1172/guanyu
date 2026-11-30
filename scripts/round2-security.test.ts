@@ -132,6 +132,17 @@ test('online verification requires an observed URL and a literal evidence excerp
   } }, observed as any, 'zh-CN');
   assert.deepEqual(normalized.verifiedSources.map((source: any) => source.url), ['https://source.example/report']);
   assert.equal(normalized.verifiedSources[0].verificationStatus, 'externally_verified');
+  const withPage = normalizeOnlineVerification({ onlineVerification: {
+    enabled: true,
+    verifiedSources: [{
+      url: 'https://source.example/report/#page=9',
+      verificationStatus: '已核验',
+      evidenceQuote: 'The survey covered 200 people.',
+    }],
+  } }, [{ ...observed[0], url: 'https://source.example/report/#page=3', provider: 'webpage' }], 'zh-CN');
+  assert.equal(withPage.verifiedSources[0].url, 'https://source.example/report');
+  assert.equal(withPage.verifiedSources[0].sourcePage, '3');
+  assert.equal(withPage.verifiedSources[0].retrievedAs, 'page');
 
   const backgroundOnly: any = normalizeOnlineVerification({ onlineVerification: {
     enabled: true,

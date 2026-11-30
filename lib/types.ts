@@ -411,6 +411,7 @@ export interface OnlineVerificationSource {
   evidenceGrade: EvidenceGrade;
   note: string;
   retrievedAs?: 'page' | 'search';
+  sourcePage?: string;
   excerpt?: string;
 }
 

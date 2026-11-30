@@ -40,11 +40,11 @@ const articleReport = {
     title: 'Who answered the survey',
     content: 'Of the survey respondents, 60% supported the proposal.',
     originalQuote: 'The survey covered 200 people.',
-    sourceUrls: ['https://evidence.example/data.pdf', 'https://evidence.example/lead', 'https://invented.example/'],
+    sourceUrls: ['https://evidence.example/data.pdf/#page=5', 'https://evidence.example/lead', 'https://invented.example/'],
   }],
   onlineVerification: {
     verifiedSources: [{
-      url: 'https://evidence.example/data.pdf#page=3', title: 'Survey results',
+      url: 'https://evidence.example/data.pdf', title: 'Survey results', sourcePage: '3',
       retrievedAs: 'page', excerpt: 'Support among survey respondents was 60%.',
     }],
     backgroundSources: [{

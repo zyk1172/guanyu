@@ -113,6 +113,14 @@ export function normalizeReaderArticle(value: unknown, rawReport: unknown, origi
   return { headline, paragraphs };
 }
 
+function sourceKey(value: unknown) {
+  const href = evidenceUrl(value);
+  if (!href) return null;
+  const url = new URL(href);
+  url.pathname = url.pathname.replace(/\/$/u, '');
+  return url.href;
+}
+
 export function buildReportReading(rawReport: unknown, article: { title: string; summary?: string; originalContent?: string }): ReportReading {
   const report = record(rawReport);
   const findings = findingsFor(report);
@@ -125,16 +133,19 @@ export function buildReportReading(rawReport: unknown, article: { title: string;
     ...records(online.backgroundSources ?? online.background_sources),
     ...records(online.pendingLeads ?? online.pending_leads ?? online.leads_to_verify),
   ]) {
-    const key = evidenceUrl(source.url);
+    const key = sourceKey(source.url);
     if (!key || sources.has(key)) continue;
     const link = new URL(source.url as string);
+    const savedPage = text(source.sourcePage);
+    const page = /^[1-9]\d{0,5}$/u.test(savedPage) ? savedPage : /^#page=([1-9]\d{0,5})$/u.exec(link.hash)?.[1];
+    if (page) link.hash = 'page=' + page;
     const kind = source.retrievedAs === 'page' || source.retrievedAs === 'search' ? source.retrievedAs : undefined;
     sources.set(key, {
       url: link.href,
       title: text(source.title) || link.hostname,
       kind,
       excerpt: kind === 'page' ? text(source.excerpt) || undefined : undefined,
-      page: /^#page=([1-9]\d{0,5})$/u.exec(link.hash)?.[1],
+      page,
     });
   }
 
@@ -156,7 +167,7 @@ export function buildReportReading(rawReport: unknown, article: { title: string;
     add(text(report.oneSentenceConclusion ?? report.one_sentence_conclusion ?? report.oneSentenceJudgment ?? report.quickConclusion));
   }
 
-  const availableSources = [...sources.values()];
+  const availableSources = [...sources.keys()].map(url => ({ url }));
   const meta = record(report.meta);
   return {
     originalUrl: evidenceUrl(meta.sourceUrl ?? meta.source_url ?? report.sourceUrl ?? report.source_url) ?? undefined,
@@ -165,7 +176,10 @@ export function buildReportReading(rawReport: unknown, article: { title: string;
       text: paragraph.text,
       evidence: paragraph.findings.map(number => {
         const finding = findings[number - 1];
-        const references = normalizeEvidenceReferences(finding, original, availableSources);
+        const references = normalizeEvidenceReferences({
+          originalQuote: finding.originalQuote,
+          sourceUrls: Array.isArray(finding.sourceUrls) ? finding.sourceUrls.map(sourceKey) : [],
+        }, original, availableSources);
         return {
           finding: text(finding.title),
           originalQuote: references.originalQuote,
