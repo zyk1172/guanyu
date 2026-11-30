@@ -145,7 +145,15 @@ export async function renderWordExport(report: ReportExport) {
             ...(report.original ? [...(report.publisher ? [run(' · ')] : []), link(report.original)] : []),
           ],
         })] : []),
-        new Paragraph({ keepNext: true, spacing: { before: 240, after: 115 }, children: [run(report.contentsTitle, { size: 30, bold: true })] }),
+        ...(report.reading.entries.length ? [
+          heading(report.reading.title),
+          ...report.reading.entries.flatMap(row => entry(row)),
+        ] : []),
+        new Paragraph({
+          keepNext: true,
+          spacing: { before: 240, after: 115 },
+          children: [run(report.contentsTitle, { size: 30, bold: true })],
+        }),
         ...outline.map(item => new Paragraph({
           keepLines: true, spacing: { after: 60, line: 260 },
           children: [new InternalHyperlink({ anchor: item.id, children: [run(item.title, { linked: true, color: ACCENT })] })],

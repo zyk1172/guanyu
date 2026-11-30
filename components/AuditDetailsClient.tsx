@@ -6,7 +6,8 @@ import { useUiLanguage } from '@/components/LanguageProvider';
 import ReanalyzeControl from '@/components/ReanalyzeControl';
 import RelatedCoverage from '@/components/RelatedCoverage';
 import { Button, ButtonLink, Panel } from '@/components/ui/controls';
-import { getReportLanguageLabel, getThinkingDepthLabel } from '@/lib/types';
+import { buildReportReading } from '@/lib/report-reading';
+import { getThinkingDepthLabel } from '@/lib/types';
 import { useState, useSyncExternalStore } from 'react';
 
 // Use a stable timezone during hydration, then display the reader's local time.
@@ -56,27 +57,23 @@ export default function AuditDetailsClient({ auditRecord: initialAuditRecord, ca
     console.error('反序列化审视结果 JSON 失败:', error);
   }
 
+  const reading = auditResultParsed ? buildReportReading(auditResultParsed, {
+    title: auditRecord.title,
+    summary: auditRecord.newsSummary,
+    originalContent: auditRecord.originalContent,
+  }) : null;
+  const headline = reading?.headline || auditRecord.title;
+  const sourceLine = [headline === auditRecord.title ? '' : auditRecord.title, auditRecord.source, auditRecord.publishedAt]
+    .filter(Boolean).join(' · ');
+
   return (
     <main className="workspace-page">
       <Header />
       <div id="main-content" tabIndex={-1} className="reading-container space-y-5">
         <div className="reading-heading flex flex-col justify-between gap-5 md:flex-row md:items-start">
           <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="ui-badge bg-[var(--color-primary-soft)] text-[var(--color-link)] tracking-wide uppercase">
-                {t('audit.thinking', undefined, { depth: getDepthLabel(auditRecord.reasoningDepth) })}
-              </span>
-              <span className="ui-badge bg-[var(--color-surface)] text-[var(--color-text-muted)] tracking-wide uppercase">
-                {getModeLabel(auditRecord.analysisMode)}
-              </span>
-              <span className="ui-badge bg-[var(--color-primary-soft)] text-[var(--color-link)] tracking-wide">
-                {getReportLanguageLabel(auditRecord.reportLanguage, language)}
-              </span>
-              <span className="text-xxs text-[var(--color-text-subtle)] font-semibold">
-                {t('audit.source')}: {auditRecord.source} · {createdAtText}
-              </span>
-            </div>
-            <h1 className="break-words">{auditRecord.title}</h1>
+            <h1 className="break-words">{headline}</h1>
+            {sourceLine && <p className="break-words text-sm text-[var(--color-text-muted)]">{sourceLine}</p>}
           </div>
           <div className="flex w-full flex-wrap items-center gap-2 text-xs font-bold md:w-auto md:justify-end">
             {isAuthor && (
@@ -88,12 +85,13 @@ export default function AuditDetailsClient({ auditRecord: initialAuditRecord, ca
           </div>
         </div>
 
-        {isAuthor && <ReanalyzeControl auditId={auditRecord.id} />}
-        {auditResultParsed ? (
+        {auditResultParsed && reading ? (
           <div className="space-y-4 sm:space-y-5">
             <AnalysisResultView
               relatedCoverage={isOwner ? <RelatedCoverage auditId={auditRecord.id} /> : undefined}
               result={auditResultParsed}
+              reading={reading}
+              reportActions={isAuthor ? <ReanalyzeControl auditId={auditRecord.id} /> : undefined}
               auditId={auditRecord.id}
               originalContent={auditRecord.originalContent}
               auditMeta={{

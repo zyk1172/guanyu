@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evidenceUrl, normalizeEvidenceReferences } from '../lib/report-evidence';
 import { ownerAuditDto, publicAuditDto } from '../lib/audit-dto';
+import { buildReportExport, renderMarkdownExport } from '../lib/report-export-content';
+import { buildReportReading, normalizeReaderArticle } from '../lib/report-reading';
 import { hasUnexpectedReportProse } from '../lib/report-language-core.mjs';
 
 test('only exact article excerpts and supplied HTTP sources become evidence references', () => {
@@ -29,4 +31,99 @@ test('private source excerpts remain visible to owners but are removed from publ
   const damaged = { ...audit, auditResultJson: '{"originalQuote":"private source",' };
   assert.equal(publicAuditDto(damaged).auditResultJson, 'null');
   assert.equal(ownerAuditDto(damaged).auditResultJson, damaged.auditResultJson);
+});
+
+const articleReport = {
+  meta: { sourceUrl: 'https://publisher.example/article' },
+  newsSummary: 'The department published the survey findings.',
+  keyFindings: [{
+    title: 'Who answered the survey',
+    content: 'Of the survey respondents, 60% supported the proposal.',
+    originalQuote: 'The survey covered 200 people.',
+    sourceUrls: ['https://evidence.example/data.pdf', 'https://evidence.example/lead', 'https://invented.example/'],
+  }],
+  onlineVerification: {
+    verifiedSources: [{
+      url: 'https://evidence.example/data.pdf#page=3', title: 'Survey results',
+      retrievedAs: 'page', excerpt: 'Support among survey respondents was 60%.',
+    }],
+    backgroundSources: [{
+      url: 'https://evidence.example/lead', title: 'A search result',
+      retrievedAs: 'search', excerpt: 'An unconfirmed snippet.',
+    }],
+  },
+  readerArticle: {
+    headline: 'What the 60% in the survey actually describes',
+    paragraphs: [
+      { text: 'The published survey sheds light on the proposal.', findings: [] },
+      { text: 'Support reached 60% among the people who responded.', findings: [1] },
+      { text: 'The group who answered matters when reading the result.', findings: [] },
+    ],
+  },
+};
+const article = { title: 'Survey results released', originalContent: 'The survey covered 200 people.' };
+
+test('reader paragraphs show and export the same traceable evidence, including a saved page locator', () => {
+  const reading = buildReportReading(articleReport, article);
+  assert.equal(reading.headline, articleReport.readerArticle.headline);
+  assert.equal(reading.originalUrl, 'https://publisher.example/article');
+  const [finding] = reading.paragraphs[1].evidence;
+  assert.equal(finding.originalQuote, article.originalContent);
+  assert.deepEqual(finding.sources.map(source => [source.kind, source.page, source.excerpt]), [
+    ['page', '3', 'Support among survey respondents was 60%.'],
+    ['search', undefined, undefined],
+  ]);
+
+  const report = buildReportExport({
+    ...article, id: 'reading', source: 'Public department', publishedAt: '',
+    auditResultJson: JSON.stringify(articleReport), newsSummary: articleReport.newsSummary,
+    modelName: '', reasoningDepth: '', createdAt: new Date('2026-11-25T00:00:00Z'),
+    reportLanguage: 'en-US', reportVersion: 1,
+  });
+  const markdown = renderMarkdownExport(report);
+  const firstSection = markdown.slice(0, markdown.indexOf('\n## 1.'));
+  assert.equal(report.title, reading.headline);
+  assert.match(firstSection, /## The story/);
+  assert.match(firstSection, /Support reached 60%/);
+  assert.match(firstSection, /data\.pdf#page=3/);
+  assert.match(firstSection, /Page 3/);
+  assert.match(firstSection, /Search lead/);
+  assert.doesNotMatch(firstSection, /invented\.example|An unconfirmed snippet/);
+  assert.ok(firstSection.indexOf('Support reached 60%') < firstSection.indexOf('data.pdf#page=3'));
+});
+
+test('invalid reader prose falls back to the saved summary and findings', () => {
+  for (const paragraph of [
+    { text: 'Support reached 90% among those who answered.', findings: [1] },
+    { text: 'Support was recorded among those who answered.', findings: [4] },
+    { text: 'The report reads “The survey covered 200 people.”', findings: [1] },
+  ]) {
+    const invalid = {
+      ...articleReport.readerArticle,
+      paragraphs: [articleReport.readerArticle.paragraphs[0], paragraph, articleReport.readerArticle.paragraphs[2]],
+    };
+    assert.equal(normalizeReaderArticle(invalid, articleReport, article.originalContent), undefined);
+    const reading = buildReportReading({ ...articleReport, readerArticle: invalid }, article);
+    assert.equal(reading.paragraphs[0].text, articleReport.newsSummary);
+    assert.equal(reading.paragraphs[1].evidence[0].originalQuote, article.originalContent);
+  }
+
+  const duplicated = buildReportReading({ ...articleReport, readerArticle: undefined, newsSummary: articleReport.keyFindings[0].content }, article);
+  assert.equal(duplicated.paragraphs.length, 1);
+  assert.equal(duplicated.paragraphs[0].evidence[0].originalQuote, article.originalContent);
+});
+
+test('public reading serves the story and source links without the hidden original excerpt', () => {
+  const audit = { ...article, isSourcePublic: false, auditResultJson: JSON.stringify(articleReport) };
+  const publicAudit = publicAuditDto(audit);
+  const reading = buildReportReading(JSON.parse(publicAudit.auditResultJson), publicAudit);
+  assert.equal(reading.headline, articleReport.readerArticle.headline);
+  assert.equal(reading.originalUrl, undefined);
+  assert.equal(reading.paragraphs[1].evidence[0].originalQuote, undefined);
+  assert.equal(reading.paragraphs[1].evidence[0].sources[0].page, '3');
+  const legacy = publicAuditDto({
+    ...audit,
+    auditResultJson: JSON.stringify({ meta: { source_url: 'https://publisher.example/archived' } }),
+  });
+  assert.equal(buildReportReading(JSON.parse(legacy.auditResultJson), legacy).originalUrl, undefined);
 });

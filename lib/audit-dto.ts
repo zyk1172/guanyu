@@ -1,6 +1,14 @@
+import { normalizeReaderArticle } from './report-reading';
+
+const PRIVATE_SOURCE_FIELDS = new Set(['originalQuote', 'original_quote', 'sourceUrl', 'source_url']);
+
 function publicReportJson(audit: any) {
   try {
-    return JSON.stringify(JSON.parse(audit.auditResultJson), (key, value) => key === 'relatedCoverage' || (!audit.isSourcePublic && (key === 'originalQuote' || key === 'sourceUrl')) ? undefined : value);
+    const report = JSON.parse(audit.auditResultJson);
+    if (!audit.isSourcePublic && report?.readerArticle) {
+      report.readerArticle = normalizeReaderArticle(report.readerArticle, report, audit.originalContent ?? '');
+    }
+    return JSON.stringify(report, (key, value) => key === 'relatedCoverage' || (!audit.isSourcePublic && PRIVATE_SOURCE_FIELDS.has(key)) ? undefined : value);
   } catch { return 'null'; }
 }
 

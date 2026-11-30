@@ -43,7 +43,9 @@ export default function ReadingNavigation({ language, contentRef }: {
         frame = 0;
         // Read actual rendered headings in document order, including optional sections.
         const targets = Array.from(content.querySelectorAll<HTMLElement>('[data-reading-section]'))
-          .filter(node => node.id && node.dataset.readingSection?.trim() && node.getClientRects().length);
+          .filter(node => node.id && node.dataset.readingSection?.trim()
+            && !node.parentElement?.closest('details:not([open])')
+            && node.getClientRects().length);
         const next = targets.map(node => ({ id: node.id, title: node.dataset.readingSection!.trim() }));
         setEntries(previous => previous.length === next.length && previous.every((item, i) => item.id === next[i].id && item.title === next[i].title) ? previous : next);
 
@@ -64,7 +66,7 @@ export default function ReadingNavigation({ language, contentRef }: {
       };
       const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
       const mutations = new MutationObserver(schedule);
-      mutations.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-reading-section', 'id', 'style'] });
+      mutations.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-reading-section', 'id', 'open', 'style'] });
       const resize = new ResizeObserver(() => { schedule(); keepActiveVisible(navigationRef.current); });
       resize.observe(content);
       if (navigationRef.current) resize.observe(navigationRef.current);

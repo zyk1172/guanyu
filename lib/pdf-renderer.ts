@@ -108,6 +108,10 @@ export async function renderPdfExport(report: ReportExport): Promise<Buffer> {
   plain(report.subtitle, 13, ACCENT);
   plain(report.publisher, 9.5, MUTED);
   if (report.original) plain(report.original.label, 9.5, ACCENT, report.original.href);
+  if (report.reading.entries.length) {
+    heading(report.reading.title);
+    report.reading.entries.forEach(entry => row(entry, false));
+  }
   heading(report.contentsTitle);
   const tocWidth = WIDTH - 34;
   const tocRows = outline.map(item => {
