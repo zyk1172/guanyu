@@ -2,8 +2,9 @@
 
 import { readCompletionArticle } from '@/lib/ai-completion-core.mjs';
 import { reportFilename } from '@/lib/report-filename.mjs';
-import { Button, Input, Panel } from '@/components/ui/controls';
+import { Button, ButtonLink, Input, Panel } from '@/components/ui/controls';
 import { buildReportExport, renderMarkdownExport } from '@/lib/report-export-content';
+import type { ReportReading } from '@/lib/report-reading';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { computeReadWorth } from '../lib/readWorth';
 import {
@@ -48,6 +49,8 @@ import VerificationRoadmap from './VerificationRoadmap';
 
 interface AnalysisResultProps {
   result: AnalysisResult;
+  reading: ReportReading;
+  reportActions?: React.ReactNode;
   relatedCoverage?: React.ReactNode;
   auditId?: string;
   canUpdateVerification?: boolean;
@@ -772,7 +775,7 @@ function DownloadButton({ report, originalContent, qaMessages, auditId, canGener
   );
 }
 
-function QuickReportView({ report, originalContent, qaMessages, questionAction }: { report: QuickAnalysisResult; originalContent?: string; qaMessages: ChatMessage[]; questionAction?: QuestionAction }) {
+function QuickReportView({ report, questionAction }: { report: QuickAnalysisResult; questionAction?: QuestionAction }) {
   const reportLanguage = normalizeReportLanguage(report.meta.reportLanguage);
   const questions = limitedItems(report.questionsToAsk, 3);
   return (
@@ -800,12 +803,11 @@ function QuickReportView({ report, originalContent, qaMessages, questionAction }
         <SuggestedQuestions questions={questions} action={questionAction} columns={3} />
       </Section>
       <Section title={reportLanguage === 'en-US' ? '8. Quick conclusion' : '8. 快速结论'}><p className="text-sm leading-relaxed text-[var(--color-text)]"><ReportText>{report.quickConclusion}</ReportText></p></Section>
-      <DownloadButton report={report} originalContent={originalContent} qaMessages={qaMessages} />
     </>
   );
 }
 
-function DeepReportView({ relatedCoverage, report, originalContent, qaMessages, displayLimit, auditId, canUpdateVerification, onVerificationUpdated, questionAction }: { report: DeepAnalysisResult; originalContent?: string; qaMessages: ChatMessage[]; displayLimit: number; auditId?: string; canUpdateVerification?: boolean; onVerificationUpdated?: (result: unknown, outcome: ManualVerificationOutcome) => void; relatedCoverage?: React.ReactNode; questionAction?: QuestionAction }) {
+function DeepReportView({ report, originalContent, displayLimit, auditId, canUpdateVerification, onVerificationUpdated, questionAction }: { report: DeepAnalysisResult; originalContent?: string; displayLimit: number; auditId?: string; canUpdateVerification?: boolean; onVerificationUpdated?: (result: unknown, outcome: ManualVerificationOutcome) => void; questionAction?: QuestionAction }) {
   const reportLanguage = normalizeReportLanguage(report.meta.reportLanguage);
   const text = (key: string) => getReportText(key, reportLanguage);
   const keyFindings = limitedItems(report.keyFindings, displayLimit);
@@ -817,8 +819,6 @@ function DeepReportView({ relatedCoverage, report, originalContent, qaMessages, 
   const questions = limitedItems(report.questionsToAsk, displayLimit);
   return (
     <>
-      <ReportBrief report={report} originalContent={originalContent} />
-      {relatedCoverage}
       <Section id="report-interpretation" title={text('sourceInterpretation')}>
         <div className="grid gap-3 text-xs md:grid-cols-2">
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 md:col-span-2">
@@ -913,13 +913,13 @@ function DeepReportView({ relatedCoverage, report, originalContent, qaMessages, 
         </div>
       </Section>
       <OriginalContentPanel originalContent={originalContent} reportLanguage={reportLanguage} sourceUrl={report.meta.sourceUrl} />
-      <DownloadButton report={report} originalContent={originalContent} qaMessages={qaMessages} auditId={auditId} canGenerateCard={canUpdateVerification} />
     </>
   );
 }
 
-export default function AnalysisResultView({ result: rawResult, relatedCoverage, auditId, originalContent, auditMeta, canUpdateVerification = false }: AnalysisResultProps) {
+export default function AnalysisResultView({ result: rawResult, reading, reportActions, relatedCoverage, auditId, originalContent, auditMeta, canUpdateVerification = false }: AnalysisResultProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const fullReport = useRef<HTMLDetailsElement | null>(null);
   const [workingResult, setWorkingResult] = useState<AnalysisResult>(rawResult);
   const [verificationNotice, setVerificationNotice] = useState<string | null>(null);
   const result = useNormalizedResult(workingResult, auditMeta);
@@ -934,6 +934,23 @@ export default function AnalysisResultView({ result: rawResult, relatedCoverage,
   } : undefined;
   const readWorth = result.read_worth || computeReadWorth(result);
   const readingLimit = 12;
+  const reportLanguage = normalizeReportLanguage(result.meta.reportLanguage);
+  const fullReviewLabel = getReportText('fullReview', reportLanguage);
+  const exportLabel = getReportText('readerExports', reportLanguage);
+
+  useEffect(() => {
+    const revealLinkedSection = () => {
+      const container = fullReport.current;
+      const target = document.getElementById(window.location.hash.slice(1));
+      if (container && target && container !== target && container.contains(target) && !container.open) {
+        container.open = true;
+        target.scrollIntoView();
+      }
+    };
+    revealLinkedSection();
+    window.addEventListener('hashchange', revealLinkedSection);
+    return () => window.removeEventListener('hashchange', revealLinkedSection);
+  }, [auditId]);
 
   useEffect(() => {
     setWorkingResult(rawResult);
@@ -953,10 +970,24 @@ export default function AnalysisResultView({ result: rawResult, relatedCoverage,
         <div ref={contentRef} className="report-content min-w-0">
           <ReportEmphasisContext.Provider value={isDeep(result) ? result.emphasisPhrases || [] : []}>
           <div className="space-y-4 sm:space-y-5">
-            {isQuick(result)
-              ? <QuickReportView report={{ ...result, readingValue: readWorth.label, read_worth: readWorth }} originalContent={originalContent} qaMessages={qaMessages} questionAction={questionAction} />
-              : <DeepReportView relatedCoverage={relatedCoverage} report={{ ...result, readingValue: readWorth.label, read_worth: readWorth }} originalContent={originalContent} qaMessages={qaMessages} displayLimit={readingLimit} auditId={auditId} canUpdateVerification={canUpdateVerification} onVerificationUpdated={handleVerificationUpdated} questionAction={questionAction} />}
-            {isQuick(result) && relatedCoverage}
+            <ReportBrief reading={reading} language={reportLanguage} />
+            {auditId && <ButtonLink variant="secondary" href="#report-followup">{getReportText('readerFollowup', reportLanguage)}</ButtonLink>}
+            {relatedCoverage}
+            <details className="workspace-disclosure" suppressHydrationWarning>
+              <summary>{exportLabel}</summary>
+              <div>
+                <DownloadButton report={result} originalContent={originalContent} qaMessages={qaMessages} auditId={isQuick(result) ? undefined : auditId} canGenerateCard={canUpdateVerification} />
+              </div>
+            </details>
+            <details ref={fullReport} id="report-complete-review" data-reading-section={fullReviewLabel} className="workspace-disclosure" suppressHydrationWarning>
+              <summary>{fullReviewLabel}</summary>
+              <div className="space-y-4 sm:space-y-5">
+                {reportActions}
+                {isQuick(result)
+                  ? <QuickReportView report={{ ...result, readingValue: readWorth.label, read_worth: readWorth }} questionAction={questionAction} />
+                  : <DeepReportView report={{ ...result, readingValue: readWorth.label, read_worth: readWorth }} originalContent={originalContent} displayLimit={readingLimit} auditId={auditId} canUpdateVerification={canUpdateVerification} onVerificationUpdated={handleVerificationUpdated} questionAction={questionAction} />}
+              </div>
+            </details>
           </div>
           </ReportEmphasisContext.Provider>
         </div>

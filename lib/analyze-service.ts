@@ -22,6 +22,7 @@ import { decodePlatformModelSnapshot, platformModelSnapshot, resolvePlatformMode
 import { invokeModel, type ModelInvocationResult, type RuntimeUsage } from '@/lib/model-runtime';
 import { recordModelUsage } from '@/lib/model-usage';
 import { normalizeEvidenceReferences } from '@/lib/report-evidence';
+import { normalizeReaderArticle } from '@/lib/report-reading';
 import { normalizeEmphasisPhrases } from '@/lib/report-emphasis';
 import type { UsagePlan, UsageSource } from '@/lib/billing';
 import type {
@@ -185,9 +186,12 @@ export function normalizeOnlineVerification(parsed: any, factCheckSources: Await
     ? 'No reliable source was found for external verification.'
     : '未找到可用于外部核验的可靠来源。';
   const sourceFromSearch = (source: any, allowExternalVerification = false) => {
-    const title = String(source?.title || '').trim();
     const candidateUrl = normalizeSourceUrl(source?.url);
-    const url = observedSourceUrls.has(candidateUrl) ? candidateUrl : '';
+    const observed = observedSources.get(candidateUrl);
+    const title = String(observed?.title || source?.title || '').trim();
+    const url = observed ? candidateUrl : '';
+    const sourcePage = observed ? /^#page=([1-9]\d{0,5})$/u.exec(new URL(observed.url).hash)?.[1] : undefined;
+    const retrievedAs = observed ? (observed.provider === 'webpage' ? 'page' : 'search') : undefined;
     const relevance = String(source?.relevance || source?.snippet || source?.note || '').trim();
     const note = String(source?.note || source?.snippet || '').trim();
     const sourceType = String(source?.sourceType || source?.source_type || source?.provider || '相关来源').trim();
@@ -208,6 +212,9 @@ export function normalizeOnlineVerification(parsed: any, factCheckSources: Await
       ),
       evidenceGrade: normalizeEvidenceGrade(source?.evidenceGrade || source?.evidence_grade || 'C'),
       note,
+      retrievedAs,
+      sourcePage,
+      excerpt: retrievedAs === 'page' && allowExternalVerification ? note : undefined,
     };
   };
 
@@ -245,6 +252,20 @@ export function normalizeOnlineVerification(parsed: any, factCheckSources: Await
   const pendingLeads = asArray(existing.pendingLeads || existing.leads_to_verify)
     .map((source) => sourceFromSearch(source))
     .filter(Boolean);
+  const displayedUrls = new Set([...verifiedSources, ...backgroundSources, ...pendingLeads]
+    .map(source => normalizeSourceUrl(source?.url)).filter(Boolean));
+  const keyFindings = asArray(parsed?.keyFindings || parsed?.key_findings).slice(0, 3);
+  for (const finding of keyFindings) {
+    const references = normalizeEvidenceReferences(finding, '', factCheckSources);
+    for (const link of references.sourceUrls) {
+      const key = normalizeSourceUrl(link);
+      const observed = observedSources.get(key);
+      if (!observed || displayedUrls.has(key)) continue;
+      const source = sourceFromSearch(observed);
+      if (source) pendingLeads.push(source);
+      displayedUrls.add(key);
+    }
+  }
   const unableToConfirm = asArray<string>(existing.unableToConfirm || existing.unconfirmed_items)
     .map((item) => formatUnconfirmedItem(item))
     .filter((item) => item && !EMPTY_ONLINE_TEXT.has(item) && !EMPTY_ONLINE_TITLES.has(item));
@@ -424,7 +445,9 @@ function normalizeReport(params: {
     ...Object.values(report.scoreReasons), ...report.keyFindings.flatMap(finding => [finding.title, finding.content])];
   const emphasisPhrases = normalizeEmphasisPhrases(parsed.emphasisPhrases)
     .filter(phrase => emphasisSources.some(source => source?.includes(phrase)));
-  return { ...report, emphasisPhrases, readingValue: readWorth.label, read_worth: readWorth };
+  const readerArticle = normalizeReaderArticle(parsed.readerArticle, report, params.originalContent);
+  const readerProse = readerArticle && !hasUnexpectedReportProse(readerArticle, reportLanguage) ? readerArticle : undefined;
+  return { ...report, readerArticle: readerProse, emphasisPhrases, readingValue: readWorth.label, read_worth: readWorth };
 }
 
 function buildSearchContext(sources: Awaited<ReturnType<typeof searchWeb>>): string {
@@ -774,14 +797,14 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
 
     let parsedJSON = validation.report;
     const sourceCleanup = applyModelSourceCleanup(truncatedContent, parsedJSON.sourceCleanup, sourceContentIsWeb);
-    if (actualReportLanguage !== 'zh-CN' && hasUnexpectedReportProse(parsedJSON, actualReportLanguage)) {
+    if (actualReportLanguage !== 'zh-CN' && hasUnexpectedReportProse({ ...parsedJSON, readerArticle: undefined }, actualReportLanguage)) {
       const localizedResult = modelDeadline - Date.now() > 2_000 ? await invoke(
         buildReportLanguageSystemGuard(actualReportLanguage),
-        buildReportLanguageJsonRepairPrompt(parsedJSON, actualReportLanguage),
+        buildReportLanguageJsonRepairPrompt({ ...parsedJSON, readerArticle: undefined }, actualReportLanguage),
         { timeoutMs: 90_000, compact: true, allowResearch: false },
       ) : null;
       const localized = localizedResult && checkAnalysisOutput(localizedResult, truncatedContent);
-      if (!localized?.ok || hasUnexpectedReportProse(localized.report, actualReportLanguage)) {
+      if (!localized?.ok || hasUnexpectedReportProse({ ...localized.report, readerArticle: undefined }, actualReportLanguage)) {
         await recordFailedUsage('language_repair_failed');
         await releaseReservation();
         return NextResponse.json({ error: getLanguageRepairErrorMessage(actualReportLanguage) }, { status: 502 });
@@ -789,6 +812,7 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
       // The localization pass can translate prose, but it must not alter validated scores or the input check.
       parsedJSON = {
         ...localized.report,
+        readerArticle: parsedJSON.readerArticle,
         scores: parsedJSON.scores,
         readingUtility: parsedJSON.readingUtility,
         inputAssessment: parsedJSON.inputAssessment,

@@ -26,8 +26,8 @@ try {
   const post = async (req: NextRequest) => { const response = await POST(req, ctx); assert.ok(response); return response; };
   const get = async (req: NextRequest) => { const response = await GET(req, ctx); assert.ok(response); return response; };
   const formats = ['PDF', 'WORD', 'MARKDOWN'] as const;
-  const versions = { PDF: '10', WORD: '6', MARKDOWN: '5' };
-  const oldVersions = { PDF: '9', WORD: '5', MARKDOWN: '4' };
+  const versions = { PDF: '11', WORD: '7', MARKDOWN: '6' };
+  const oldVersions = { PDF: '10', WORD: '6', MARKDOWN: '5' };
 
   const concurrent = await Promise.all([
     post(request('WORD')),
@@ -84,12 +84,13 @@ try {
       const pdf = await PDFDocument.load(bytes);
       assert.ok(pdf.getPageCount() <= 6, 'the compact fixture gains a contents page without extra footer pages');
       assert.ok(pdf.catalog.has(PDFName.of('Outlines')));
-      assert.ok((pdf.getPage(0).node.Annots()?.size() || 0) >= 4, 'the contents page links to the report chapters');
+      assert.ok(pdf.getPages().some(page => (page.node.Annots()?.size() || 0) >= 4), 'the contents links to the report chapters');
     }
     if (format === 'WORD') {
       const documentXml = unzipSync(bytes)['word/document.xml'];
       assert.ok(documentXml, 'the Word archive contains its document XML');
       const xml = strFromU8(documentXml);
+      assert.ok(xml.includes('新闻解读') && xml.indexOf('新闻解读') < xml.indexOf('目录'));
       assert.match(xml, /w:anchor="section_1"/);
       assert.match(xml, /w:name="section_1"/);
       assert.match(xml, /w:val="Subtitle"/);
@@ -99,6 +100,7 @@ try {
     if (format === 'MARKDOWN') {
       assert.ok(bytes.toString().includes('**'));
       const markdown = bytes.toString();
+      assert.match(markdown, /\n## 新闻解读\n[\s\S]+\n## 1\. /);
       assert.match(markdown, /## \d+\. 已完成追问/);
       assert.match(markdown, /这项核验材料是什么？/);
       assert.match(markdown, /第二段/);

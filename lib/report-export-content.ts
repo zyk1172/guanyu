@@ -1,6 +1,7 @@
 import { readCompletionArticle } from './ai-completion-core.mjs';
 import { exportAppendixNotice, exportCopy, exportDisclaimer, exportFieldLabel, exportLocalizedValue, getExportBrand, normalizeExportLanguage } from './export-language-core.mjs';
 import { hasToolCallMarkup } from './model-output';
+import { buildReportReading } from './report-reading';
 import { formatJudgmentType, formatMaterialType, formatUnconfirmedItem, formatVerificationStatus, getReportText } from './report-display-core.mjs';
 import { emphasizeReportMarkdown, emphasizeReportTextMarkdown, normalizeEmphasisPhrases } from './report-emphasis';
 
@@ -281,12 +282,50 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
     text(audit.modelName),
     field(report, 'methodology'),
   ].filter(Boolean).join(' · ');
-  const publisher = [text(audit.source), dateLabel(text(audit.publishedAt), language)].filter(Boolean).join(' · ');
+  const reading = buildReportReading(report, { title: audit.title, summary, originalContent: audit.originalContent });
+  const readingSection: ExportSection = {
+    title: reportText('readerArticle'),
+    entries: reading.paragraphs.flatMap(paragraph => {
+      const entries: ExportEntry[] = [{ body: paragraph.text }];
+      for (const evidence of paragraph.evidence) {
+        if (evidence.originalQuote) {
+          entries.push({
+            body: evidence.originalQuote,
+            verbatim: true,
+            detail: reportText('originalExcerpt'),
+            links: reading.originalUrl ? [{ label: reportText('showOriginal'), href: reading.originalUrl }] : undefined,
+          });
+        }
+        for (const source of evidence.sources) {
+          const sourceLink = reference({ url: source.url, title: source.title });
+          const locator = source.page ? reportText('sourcePage').replace('{page}', source.page) : '';
+          const sourceKind = source.kind === 'search' ? reportText('searchLead') : '';
+          const excerpt = source.excerpt ? reportText('sourceExcerpt') : '';
+          entries.push({
+            body: source.excerpt,
+            verbatim: Boolean(source.excerpt),
+            detail: [source.title, locator, sourceKind, excerpt].filter(Boolean).join(' · '),
+            links: sourceLink ? [sourceLink] : undefined,
+          });
+        }
+        if (!evidence.originalQuote && !evidence.sources.length) {
+          entries.push({ detail: reportText('missingReaderEvidence') });
+        }
+      }
+      return entries;
+    }),
+  };
+  const publisher = [
+    reading.headline !== audit.title ? audit.title : '',
+    text(audit.source),
+    dateLabel(text(audit.publishedAt), language),
+  ].filter(Boolean).join(' · ');
   const originalLink = url(record(report.meta).sourceUrl ?? record(report.meta).source_url ?? report.sourceUrl ?? report.source_url);
   const appendix = options.includeOriginal ? cleanAppendix(audit.originalContent, language) : '';
 
   return {
-    title: audit.title,
+    title: reading.headline,
+    reading: readingSection,
     subtitle: label('新闻叙事审视报告', 'News Narrative Review Report'),
     contentsTitle: label('目录', 'Table of contents'),
     summaryTitle: label('摘要', 'Abstract'),
@@ -320,9 +359,11 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
 export type ReportExport = ReturnType<typeof buildReportExport>;
 
 export function buildReportOutline(report: ReportExport) {
+  const articleBodies = new Set(report.reading.entries.filter(item => !item.verbatim).map(item => item.body));
+  const includeConclusion = report.conclusion && (!articleBodies.has(report.conclusion) || report.evidenceNote);
   const sections: Array<ExportSection & { kind: 'text' | 'metrics' | 'grades' | 'references' | 'appendix' }> = [
-    { kind: 'text', title: report.summaryTitle, entries: report.summary ? [{ body: report.summary }] : [] },
-    { kind: 'text', title: report.conclusionLabel, entries: report.conclusion ? [{ body: report.conclusion, detail: report.evidenceNote }] : [] },
+    { kind: 'text', title: report.summaryTitle, entries: report.summary && !articleBodies.has(report.summary) ? [{ body: report.summary }] : [] },
+    { kind: 'text', title: report.conclusionLabel, entries: includeConclusion ? [{ body: report.conclusion, detail: report.evidenceNote }] : [] },
     { kind: 'metrics', title: report.metricsTitle, entries: [] },
     { kind: 'grades', title: report.gradesTitle, entries: [] },
     ...report.sections.map(section => ({ ...section, kind: 'text' as const })),
@@ -352,9 +393,15 @@ export function renderMarkdownExport(report: ReportExport) {
   const tableCell = (value: string) => value.replaceAll('|', '\\|').replaceAll('\n', ' ');
   const { columns } = report;
   const sections = buildReportOutline(report);
+  const renderEntry = (entry: ExportEntry) => [
+    entry.heading && `### ${entry.heading}`,
+    entry.verbatim ? entry.body : entry.body && emphasizeReportMarkdown(entry.body, report.emphasisPhrases),
+    [entry.detail, ...(entry.links ?? []).map(markdownLink)].filter(Boolean).join(' · '),
+  ].filter(Boolean).join('\n\n');
   const body = [
     `# ${report.title}`,
     [report.publisher, report.original && markdownLink(report.original)].filter(Boolean).join(' · '),
+    ...(report.reading.entries.length ? [`## ${report.reading.title}`, ...report.reading.entries.map(renderEntry)] : []),
     ...sections.filter(section => section.kind !== 'appendix').map(section => {
       const heading = `## ${section.title}`;
       if (section.kind === 'metrics') return [
@@ -382,11 +429,7 @@ export function renderMarkdownExport(report: ReportExport) {
       ].join('\n');
       return [
         heading,
-        ...section.entries.map(entry => [
-          entry.heading && `### ${entry.heading}`,
-          entry.verbatim ? entry.body : entry.body && emphasizeReportMarkdown(entry.body, report.emphasisPhrases),
-          [entry.detail, ...(entry.links ?? []).map(markdownLink)].filter(Boolean).join(' · '),
-        ].filter(Boolean).join('\n\n')),
+        ...section.entries.map(renderEntry),
       ].join('\n\n');
     }),
     report.metadata,

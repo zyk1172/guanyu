@@ -1,3 +1,5 @@
+import type { ReaderArticle } from './report-reading';
+
 export type AnalysisMode = 'quick' | 'deep';
 export type ThinkingDepth = 'none' | 'low' | 'medium' | 'high' | 'extreme';
 export type ReportLanguage = 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'de-DE' | 'it-IT';
@@ -408,6 +410,9 @@ export interface OnlineVerificationSource {
   verificationStatus: VerificationStatusCode;
   evidenceGrade: EvidenceGrade;
   note: string;
+  retrievedAs?: 'page' | 'search';
+  sourcePage?: string;
+  excerpt?: string;
 }
 
 export interface OnlineVerification {
@@ -460,6 +465,7 @@ export interface DeepAnalysisResult {
   };
   newsSummary: string;
   oneSentenceConclusion: string;
+  readerArticle?: ReaderArticle;
   emphasisPhrases?: string[];
   readingValue: ReadWorthLabel;
   readingValueReason: string;
