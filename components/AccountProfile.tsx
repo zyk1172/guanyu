@@ -10,12 +10,12 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-type Profile = { name: string | null; email: string; image: string | null; gender: string | null; country: string | null };
+type Profile = { name: string | null; email: string; emailVerified: boolean; image: string | null; gender: string | null; country: string | null };
 type Passkey = { id: string; name: string; createdAt: string; lastUsedAt: string | null };
 const subscribe = () => () => {};
 const supported = () => typeof PublicKeyCredential !== 'undefined' && window.isSecureContext;
 
-export default function AccountProfile() {
+export default function AccountProfile({ onEmailVerified }: { onEmailVerified: () => void }) {
   const { confirm } = useConfirmation();
   const { language } = useUiLanguage();
   const text = (zh: string, en: string) => language.startsWith('zh') ? zh : en;
@@ -29,6 +29,8 @@ export default function AccountProfile() {
   const [reload, setReload] = useState(0);
   const [password, setPassword] = useState('');
   const [emailCode, setEmailCode] = useState('');
+  const [verificationSent, setVerificationSent] = useState(false);
+  const [verificationCode, setVerificationCode] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newCode, setNewCode] = useState('');
   const [keyName, setKeyName] = useState('');
@@ -56,7 +58,7 @@ export default function AccountProfile() {
   async function run(action: string, work: () => Promise<void>) {
     if (busy) return;
     setBusy(action); setError(''); setMessage('');
-    try { await work(); if (['passkey', 'remove', 'email'].includes(action)) { setPassword(''); setEmailCode(''); } }
+    try { await work(); if (['passkey', 'remove', 'email', 'verify-email'].includes(action)) { setPassword(''); setEmailCode(''); } }
     catch (error) { setError((error as Error).message); }
     finally { setBusy(''); }
   }
@@ -69,7 +71,7 @@ export default function AccountProfile() {
       try { credential = await startRegistration({ optionsJSON }); }
       catch (error) {
         if ((error as { code?: string }).code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED' || (error as Error).name === 'InvalidStateError') throw new Error(text('此设备已有通行密钥。可直接使用，或选择另一台设备／密码管理器添加。', 'This device already has a passkey. Use it, or choose another device or password manager.'));
-        throw new Error(text('未完成设备验证，可重试。邮箱登录仍可使用。', 'Device verification did not finish. You can retry; email sign-in remains available.'));
+        throw new Error(text('未完成设备验证，可以重试。', 'Device verification did not finish. You can try again.'));
       }
       await request('/api/passkeys/verify', 'POST', { mode: 'register', response: credential, name: keyName.trim() || text('我的通行密钥', 'My passkey') });
       const data = await request('/api/account/passkeys', 'GET'); setKeys(data.keys); setKeyName('');
@@ -85,6 +87,9 @@ export default function AccountProfile() {
       <div className="min-w-0 flex-1">
         <h4 className="font-bold">{text('个人资料', 'Your profile')}</h4>
         <p className="mt-1 break-all text-xs text-[var(--color-text-muted)]">{profile.email}</p>
+        <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+          {profile.emailVerified ? text('邮箱已验证', 'Email verified') : text('邮箱未验证', 'Email not verified')}
+        </p>
         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[var(--color-link)]">
           <label className="ui-label ui-file-action cursor-pointer underline">{text('上传头像', 'Upload avatar')}<Input aria-label={text('上传头像', 'Upload avatar')} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" disabled={Boolean(busy)} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void run('avatar', async () => { if (file.size > 2 * 1024 * 1024) throw new Error(text('图片不能超过 2 MB。', 'Image must be under 2 MB.')); const response = await fetch('/api/account/avatar', { method: 'POST', body: file }); const data = await response.json(); if (!response.ok) throw new Error(data.error); setProfile(previous => previous && ({ ...previous, image: data.image })); setMessage(text('头像已更新。', 'Avatar updated.')); }); }} /></label>
           {profile.image && <Button variant="ghost" type="button" disabled={Boolean(busy)} onClick={() => void run('avatar', async () => { await request('/api/account/avatar', 'DELETE'); setProfile(previous => previous && ({ ...previous, image: null })); setMessage(text('头像已移除。', 'Avatar removed.')); })}>{text('移除', 'Remove')}</Button>}
@@ -92,6 +97,37 @@ export default function AccountProfile() {
         <p className="mt-1 text-xs text-[var(--color-text-muted)]">JPG / PNG / WebP · {text('最大 2 MB', 'up to 2 MB')}</p>
       </div>
     </div>
+    {!profile.emailVerified && (
+      <div className="space-y-3">
+        <p className="text-sm text-[var(--color-text-muted)]">
+          {text('验证邮箱后，可用验证码登录、找回密码并领取注册赠送点数。', 'Verify your email to sign in with a code, reset your password, and claim your signup credits.')}
+        </p>
+        <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void run('verification-code', async () => {
+          await request('/api/access/send-code', 'POST', { purpose: 'verify-email' });
+          setVerificationSent(true);
+          setMessage(text('验证码已发送，10 分钟内有效。', 'Code sent. It expires in 10 minutes.'));
+        })}>
+          {verificationSent ? text('重新发送验证码', 'Resend verification code') : text('发送邮箱验证码', 'Send verification code')}
+        </Button>
+        {verificationSent && (
+          <form className="space-y-3" onSubmit={event => {
+            event.preventDefault();
+            void run('verify-email', async () => {
+              await request('/api/account/email', 'POST', { code: verificationCode, ...proof() });
+              setProfile(previous => previous && { ...previous, emailVerified: true });
+              setMessage(text('邮箱已验证。', 'Email verified.'));
+              onEmailVerified();
+            });
+          }}>
+            <label className="ui-label block">
+              {text('邮箱验证码', 'Email verification code')}
+              <Input className="mt-2 w-full" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6} value={verificationCode} onChange={event => setVerificationCode(event.target.value.replace(/\D/g, ''))} />
+            </label>
+            <Button variant="primary" type="submit" busy={busy === 'verify-email'} disabled={Boolean(busy)}>{text('验证邮箱', 'Verify email')}</Button>
+          </form>
+        )}
+      </div>
+    )}
     <form className="space-y-4" onSubmit={event => { event.preventDefault(); void run('profile', async () => { const data = await request('/api/account/profile', 'PATCH', { name: profile.name || '', gender: profile.gender || '', country: profile.country || '' }); setProfile(data.profile); setMessage(text('个人资料已保存。', 'Profile saved.')); }); }}>
       <label className="ui-label block">{text('显示名称（选填）', 'Display name (optional)')}<Input className="mt-2 w-full" maxLength={60} autoComplete="nickname" value={profile.name || ''} onChange={event => setProfile({ ...profile, name: event.target.value })} /><span className="mt-1 block text-xs font-normal text-[var(--color-text-muted)]">{text('会显示在你参与的讨论中。', 'Shown when you join a discussion.')}</span></label>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -105,16 +141,20 @@ export default function AccountProfile() {
     <div className="rounded-xl border border-[var(--color-border)] p-4">
       <h4 className="flex items-center gap-2 font-bold"><Fingerprint size={18} aria-hidden="true" />{text('通行密钥', 'Passkeys')}</h4>
       <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-muted)]">{text('使用指纹、面容或设备解锁登录。密钥保存在你的设备或密码管理器中，观隅只保存公钥；无需提供生物特征。', 'Sign in with your fingerprint, face or device unlock. Your device or password manager keeps the key; Guanyu stores only the public key, never biometric data.')}</p>
-      {keys.length ? <ul className="mt-3 divide-y divide-[var(--color-border)]">{keys.map(key => <li key={key.id} className="flex items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="break-words text-sm font-semibold">{key.name}</p><p className="mt-1 text-xs text-[var(--color-text-muted)]">{key.lastUsedAt ? text('最近使用：', 'Last used: ') + new Date(key.lastUsedAt).toLocaleDateString(language) : text('尚未用于登录', 'Not used to sign in yet')}</p></div><Button variant="secondary" size="icon" type="button" disabled={Boolean(busy)} aria-label={text(`移除 ${key.name}`, `Remove ${key.name}`)} className="shrink-0" onClick={async () => { if (await confirm(text('移除此通行密钥？你仍可通过邮箱登录。', 'Remove this passkey? Email sign-in will remain available.'))) void run('remove', async () => { await request('/api/account/passkeys', 'DELETE', { id: key.id, ...proof() }); setKeys(keys.filter(item => item.id !== key.id)); setMessage(text('通行密钥已移除。', 'Passkey removed.')); }); }}><Trash2 size={16} aria-hidden="true" /></Button></li>)}</ul> : <p className="mt-3 text-sm text-[var(--color-text-muted)]">{text('还没有通行密钥。邮箱登录始终可用。', 'No passkeys yet. Email sign-in is always available.')}</p>}
-      {canPasskey ? <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void addPasskey(); }}><label className="ui-label min-w-0 flex-1">{text('密钥名称（选填）', 'Passkey name (optional)')}<Input className="mt-2 w-full" value={keyName} maxLength={60} placeholder={text('例如：我的手机', 'For example: My phone')} onChange={event => setKeyName(event.target.value)} /></label><Button variant="primary" type="submit" disabled={Boolean(busy) || keys.length >= 10}><Plus size={16} aria-hidden="true" />{busy === 'passkey' ? text('等待设备确认…', 'Waiting for device…') : text('添加通行密钥', 'Add passkey')}</Button></form> : <p className="mt-3 text-xs text-[var(--color-text-muted)]">{text('此浏览器暂不支持通行密钥，请在支持的浏览器中通过 HTTPS 打开本站。', 'Passkeys require a supported browser and HTTPS. Email sign-in remains available.')}</p>}
-      <p className="mt-3 text-xs leading-relaxed text-[var(--color-text-muted)]">{text('换设备或丢失密钥？使用邮箱验证码登录后，可以添加新的密钥。', 'New device or lost key? Sign in with an email code and add a new passkey.')}</p>
+      {keys.length ? <ul className="mt-3 divide-y divide-[var(--color-border)]">{keys.map(key => <li key={key.id} className="flex items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="break-words text-sm font-semibold">{key.name}</p><p className="mt-1 text-xs text-[var(--color-text-muted)]">{key.lastUsedAt ? text('最近使用：', 'Last used: ') + new Date(key.lastUsedAt).toLocaleDateString(language) : text('尚未用于登录', 'Not used to sign in yet')}</p></div><Button variant="secondary" size="icon" type="button" disabled={Boolean(busy)} aria-label={text(`移除 ${key.name}`, `Remove ${key.name}`)} className="shrink-0" onClick={async () => { if (await confirm(text('移除此通行密钥？', 'Remove this passkey?'))) void run('remove', async () => { await request('/api/account/passkeys', 'DELETE', { id: key.id, ...proof() }); setKeys(keys.filter(item => item.id !== key.id)); setMessage(text('通行密钥已移除。', 'Passkey removed.')); }); }}><Trash2 size={16} aria-hidden="true" /></Button></li>)}</ul> : <p className="mt-3 text-sm text-[var(--color-text-muted)]">{text('还没有通行密钥。', 'No passkeys yet.')}</p>}
+      {canPasskey ? <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void addPasskey(); }}><label className="ui-label min-w-0 flex-1">{text('密钥名称（选填）', 'Passkey name (optional)')}<Input className="mt-2 w-full" value={keyName} maxLength={60} placeholder={text('例如：我的手机', 'For example: My phone')} onChange={event => setKeyName(event.target.value)} /></label><Button variant="primary" type="submit" disabled={Boolean(busy) || keys.length >= 10}><Plus size={16} aria-hidden="true" />{busy === 'passkey' ? text('等待设备确认…', 'Waiting for device…') : text('添加通行密钥', 'Add passkey')}</Button></form> : <p className="mt-3 text-xs text-[var(--color-text-muted)]">{text('此浏览器暂不支持通行密钥，请在支持的浏览器中通过 HTTPS 打开本站。', 'Passkeys require a supported browser and HTTPS.')}</p>}
+      {profile.emailVerified && <p className="mt-3 text-xs leading-relaxed text-[var(--color-text-muted)]">{text('换设备或丢失密钥？使用邮箱验证码登录后，可以添加新的密钥。', 'New device or lost key? Sign in with an email code and add a new passkey.')}</p>}
     </div>
     <details ref={confirmation} className="rounded-xl border border-[var(--color-border)] p-4">
       <summary className="cursor-pointer text-sm font-semibold">{text('敏感操作身份确认', 'Confirm your identity for sensitive changes')}</summary>
-      <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-muted)]">{text('添加、移除密钥或修改邮箱需要确认身份。刚登录 5 分钟内可直接操作；其他时候填写当前密码或当前邮箱验证码，二选一。', 'Passkey and email changes need identity confirmation. Within 5 minutes of signing in, no extra check is needed. Otherwise, use your current password or a code sent to your current email.')}</p>
+      <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-muted)]">{profile.emailVerified
+        ? text('添加、移除密钥或修改邮箱需要确认身份。刚登录 5 分钟内可直接操作；其他时候填写当前密码或当前邮箱验证码，二选一。', 'Passkey and email changes need identity confirmation. Within 5 minutes of signing in, no extra check is needed. Otherwise, use your current password or a code sent to your current email.')
+        : text('通行密钥和邮箱操作需要确认身份。登录超过 5 分钟后，请填写当前密码。', 'Passkey and email changes need identity confirmation. If you signed in more than 5 minutes ago, enter your current password.') }</p>
       <label className="ui-label mt-3 block">{text('当前密码', 'Current password')}<Input className="mt-2 w-full" type="password" autoComplete="current-password" maxLength={1024} value={password} onChange={event => setPassword(event.target.value)} /></label>
+      {profile.emailVerified && <>
       <label className="ui-label mt-3 block">{text('或当前邮箱验证码', 'Or current email code')}<Input className="mt-2 w-full" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={emailCode} onChange={event => setEmailCode(event.target.value.replace(/\D/g, ''))} /></label>
       <Button variant="ghost" type="button" disabled={Boolean(busy)} className="mt-2" onClick={() => void run('current-code', async () => { await request('/api/access/send-code', 'POST', { purpose: 'current-email' }); setMessage(text('验证码已发送到当前邮箱。', 'Code sent to your current email.')); })}>{text('发送到当前邮箱', 'Send to current email')}</Button>
+      </>}
     </details>
     <details className="rounded-xl border border-[var(--color-border)] p-4">
       <summary className="cursor-pointer text-sm font-semibold"><Mail size={16} className="mr-2 inline" aria-hidden="true" />{text('修改邮箱', 'Change email')}</summary>
@@ -126,7 +166,7 @@ export default function AccountProfile() {
         <Button variant="primary" type="submit" disabled={Boolean(busy)}>{text('保存新邮箱', 'Save new email')}</Button>
       </form>
     </details>
-    <p className="text-xs text-[var(--color-text-muted)] lg:col-span-full">{text('没有设置过密码？可以通过', 'No password yet? Use ')}<Link className="text-[var(--color-link)] underline" href="/forgot-password">{text('邮箱找回／设置密码', 'email recovery to set one')}</Link>。</p>
+    {profile.emailVerified && <p className="text-xs text-[var(--color-text-muted)] lg:col-span-full">{text('没有设置过密码？可以通过', 'No password yet? Use ')}<Link className="text-[var(--color-link)] underline" href="/forgot-password">{text('邮箱找回／设置密码', 'email recovery to set one')}</Link>。</p>}
     {error && <p role="alert" className="rounded-lg bg-[var(--color-surface-muted)] p-3 text-sm text-[var(--color-danger)] lg:col-span-full">{error}</p>}
     {message && <p role="status" className="rounded-lg bg-[var(--color-primary-soft)] p-3 text-sm text-[var(--color-primary)] lg:col-span-full">{message}</p>}
   </section>;

@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '请输入邮箱和验证码。' }, { status: 400 });
     }
     const account = await prisma.user.findUnique({ where: { email } });
-    if (!account || account.isBanned) {
+    if (!account?.emailVerified || account.isBanned) {
       return NextResponse.json({ error: INVALID_LOGIN_CODE }, { status: 401 });
     }
     const verified = await verifyEmailCode(email, code, 'login_email');

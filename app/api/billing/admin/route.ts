@@ -168,8 +168,8 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: error instanceof Error ? error.message : '加点失败。' }, { status: 400 });
     }
     const { balance, repeated } = grant;
-    const target = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
-    if (target?.email && points > 0 && !repeated) {
+    const target = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerified: true } });
+    if (target?.emailVerified && points > 0 && !repeated) {
       after(async () => {
         try {
           await notifyCreditsGranted({ userId, email: target.email, points, balance, reason });
@@ -209,7 +209,7 @@ export async function PATCH(request: NextRequest) {
       const user = await tx.user.update({
         where: { id: userId },
         data: { isBanned, ...(isBanned ? { sessionVersion: { increment: 1 } } : {}) },
-        select: { id: true, email: true, isBanned: true },
+        select: { id: true, email: true, emailVerified: true, isBanned: true },
       });
       if (isBanned) {
         await tx.extensionSession.updateMany({
@@ -221,6 +221,7 @@ export async function PATCH(request: NextRequest) {
     });
     after(async () => {
       try {
+        if (!updated.emailVerified) return;
         await notifyAccountAccessChanged({
           userId: updated.id,
           email: updated.email,
@@ -257,8 +258,9 @@ export async function PATCH(request: NextRequest) {
     if (!userId || !subject || !message) {
       return NextResponse.json({ error: '邮件收件人、标题和正文不能为空。' }, { status: 400 });
     }
-    const target = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+    const target = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerified: true } });
     if (!target?.email) return NextResponse.json({ error: '用户邮箱不存在。' }, { status: 404 });
+    if (!target.emailVerified) return NextResponse.json({ error: '用户尚未验证邮箱。' }, { status: 400 });
 
     await sendTrackedEmail({
       category: 'admin_message',
@@ -283,8 +285,8 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: message }, { status: message === '订单不存在。' ? 404 : 400 });
     }
     const updated = result.order;
-    const target = result.repeated ? null : await prisma.user.findUnique({ where: { id: updated.userId }, select: { email: true } });
-    if (target?.email && !result.repeated) {
+    const target = result.repeated ? null : await prisma.user.findUnique({ where: { id: updated.userId }, select: { email: true, emailVerified: true } });
+    if (target?.emailVerified && !result.repeated) {
       after(async () => {
         try {
           await notifyOrderDecision({
@@ -312,8 +314,8 @@ export async function PATCH(request: NextRequest) {
       const message = error instanceof Error ? error.message : '订单取消失败。';
       return NextResponse.json({ error: message }, { status: message === '订单不存在。' ? 404 : 400 });
     }
-    const target = await prisma.user.findUnique({ where: { id: updated.userId }, select: { email: true } });
-    if (target?.email) {
+    const target = await prisma.user.findUnique({ where: { id: updated.userId }, select: { email: true, emailVerified: true } });
+    if (target?.emailVerified) {
       after(async () => {
         try {
           await notifyOrderDecision({

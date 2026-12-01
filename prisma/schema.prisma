@@ -11,6 +11,7 @@ datasource db {
 model User {
   id                        String                    @id @default(cuid())
   email                     String                    @unique
+  emailVerified             Boolean                   @default(false)
   password                  String // 密码
   role                      String                    @default("user") // user, super_admin
   isBanned                  Boolean                   @default(false)

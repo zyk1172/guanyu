@@ -49,11 +49,11 @@ export async function PATCH(request: NextRequest) {
         where: { userId: user.id, revokedAt: null },
         data: { revokedAt: new Date() },
       });
-      await queuePasswordChanged(tx, { userId: nextUser.id, email: nextUser.email });
+      if (nextUser.emailVerified) await queuePasswordChanged(tx, { userId: nextUser.id, email: nextUser.email });
       return nextUser;
     });
-    scheduleEmailDelivery();
-    const response = NextResponse.json({ ok: true, message: '密码已修改，安全通知已排队。' });
+    if (updated.emailVerified) scheduleEmailDelivery();
+    const response = NextResponse.json({ ok: true, message: '密码已修改。' });
     await setSessionCookie(response, updated);
     return response;
   } catch (error) {

@@ -67,7 +67,7 @@ export async function PATCH(request: NextRequest, { params }: Context) {
       after(async () => {
         const deliveries = await Promise.allSettled([
           notifyAdminsPendingOrder({ ...data, userId: user.id, orderCreatedAt: order.createdAt }),
-          notifyUserPendingOrder(data),
+          ...(user.emailVerified ? [notifyUserPendingOrder(data)] : []),
         ]);
         if (deliveries.some(delivery => delivery.status === 'rejected' || !delivery.value.accepted)) {
           console.error('[checkout] Payment submission notification was unavailable.');

@@ -29,8 +29,8 @@ export async function POST(request: NextRequest) {
     }
 
     await reserveAccessAttempt('legacy-email-code', ip, 5);
-    const account = await prisma.user.findUnique({ where: { email }, select: { email: true, isBanned: true } });
-    if (account && !account.isBanned) {
+    const account = await prisma.user.findUnique({ where: { email }, select: { emailVerified: true, isBanned: true } });
+    if (account?.emailVerified && !account.isBanned) {
       await sendLegacyVerificationCode(email, ip, 'login_email', sendLoginCodeEmail);
     }
     return NextResponse.json({
