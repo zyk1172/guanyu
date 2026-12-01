@@ -318,9 +318,6 @@ html[data-theme] code {
 .reading-heading p { color: var(--color-text-muted); line-height: 1.8; }
 .report-sidebar { display: none; }
 .report-content [data-reading-section] { scroll-margin-top: 104px; }
-.report-layout .report-content { counter-reset: report-section; }
-.report-layout [data-reading-section] { counter-increment: report-section; }
-.report-layout [data-reading-title]::before { content: counter(report-section) '. '; font-variant-numeric: tabular-nums; }
 @media (min-width: 1280px) {
   .report-layout { display: grid; grid-template-columns: minmax(0, 1fr) 184px; align-items: start; gap: 24px; }
   .report-sidebar { display: flex; position: sticky; top: 96px; flex-direction: column; min-height: 0; max-height: calc(100dvh - 120px); }

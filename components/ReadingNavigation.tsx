@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
-type Entry = { id: string; title: string };
+type Entry = { id: string; title: string; number?: string };
 const LABELS: Record<string, string> = {
   'zh-CN': '本页目录', 'zh-TW': '本頁目錄', 'en-US': 'On this page',
   'ja-JP': 'このページの目次', 'ko-KR': '이 페이지의 목차',
@@ -46,8 +46,8 @@ export default function ReadingNavigation({ language, contentRef }: {
           .filter(node => node.id && node.dataset.readingSection?.trim()
             && !node.parentElement?.closest('details:not([open])')
             && node.getClientRects().length);
-        const next = targets.map(node => ({ id: node.id, title: node.dataset.readingSection!.trim() }));
-        setEntries(previous => previous.length === next.length && previous.every((item, i) => item.id === next[i].id && item.title === next[i].title) ? previous : next);
+        const next = targets.map(node => ({ id: node.id, title: node.dataset.readingSection!.trim(), number: node.dataset.readingNumber }));
+        setEntries(previous => previous.length === next.length && previous.every((item, i) => item.id === next[i].id && item.title === next[i].title && item.number === next[i].number) ? previous : next);
 
         const offset = (document.querySelector('.workspace-header')?.getBoundingClientRect().bottom || 72) + 32;
         let current = targets[0]?.id || '';
@@ -66,7 +66,7 @@ export default function ReadingNavigation({ language, contentRef }: {
       };
       const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
       const mutations = new MutationObserver(schedule);
-      mutations.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-reading-section', 'id', 'open', 'style'] });
+      mutations.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-reading-section', 'data-reading-number', 'id', 'open', 'style'] });
       const resize = new ResizeObserver(() => { schedule(); keepActiveVisible(navigationRef.current); });
       resize.observe(content);
       if (navigationRef.current) resize.observe(navigationRef.current);
@@ -95,7 +95,7 @@ export default function ReadingNavigation({ language, contentRef }: {
   return <aside className="report-sidebar">
     <p className="report-sidebar-label">{label}</p>
     <nav ref={navigationRef} className="reading-navigation" aria-label={label}>
-      {entries.map(({ id, title }, index) => <a key={id} href={`#${id}`} aria-current={active === id ? 'location' : undefined} onClick={() => setActive(id)}><span className="reading-navigation-number">{index + 1}.</span>{title}</a>)}
+      {entries.map(({ id, title, number }) => <a key={id} href={`#${id}`} aria-current={active === id ? 'location' : undefined} onClick={() => setActive(id)}><span className="reading-navigation-number">{number}</span>{title}</a>)}
     </nav>
   </aside>;
 }

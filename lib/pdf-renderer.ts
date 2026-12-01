@@ -1,6 +1,6 @@
 import path from 'node:path';
 import PDFDocument from 'pdfkit';
-import { buildReportExport, buildReportOutline, type ExportAudit, type ExportBar, type ExportEntry, type ExportOptions, type ReportExport } from './report-export-content';
+import { buildReportExport, buildReportOutline, exportEntryBody, type ExportAudit, type ExportBar, type ExportEntry, type ExportOptions, type ReportExport } from './report-export-content';
 import { getReportEmphasisRuns } from './report-emphasis';
 
 const PAGE = { width: 595.28, height: 841.89, left: 52, right: 52, top: 52, bottom: 52 };
@@ -42,12 +42,12 @@ export async function renderPdfExport(report: ReportExport): Promise<Buffer> {
     font(size, color).text(value, PAGE.left, doc.y, { width: WIDTH, lineGap: 2.4, link: href, underline: !!href });
     doc.moveDown(0.24);
   }
-  function prose(value: string, verbatim = false, size = 10, color = INK) {
+  function prose(value: string, verbatim = false, size = 10, color = INK, inset = 0) {
     for (const block of value.split(/\n\s*\n/).filter(Boolean)) {
-      doc.x = PAGE.left;
+      doc.x = PAGE.left + inset;
       const runs = verbatim ? [{ text: block, bold: false }] : getReportEmphasisRuns(block, report.emphasisPhrases);
       runs.forEach((run, index) => font(size, color, run.bold).text(run.text, {
-        width: WIDTH, lineGap: 2.5, continued: index < runs.length - 1,
+        width: WIDTH - inset, lineGap: 2.5, continued: index < runs.length - 1,
       }));
       doc.moveDown(0.28);
     }
@@ -65,7 +65,7 @@ export async function renderPdfExport(report: ReportExport): Promise<Buffer> {
     font(size, INK, true).text(title, PAGE.left, doc.y, { width: WIDTH, lineGap: 2 });
     doc.moveDown(0.24);
   }
-  function row(item: ExportEntry, reference: boolean) {
+  function row(item: ExportEntry, reference = false, isStory = false) {
     const links = item.links ?? [];
     if (reference) {
       const [link] = links;
@@ -75,7 +75,7 @@ export async function renderPdfExport(report: ReportExport): Promise<Buffer> {
       return;
     }
     if (item.heading) heading(item.heading, false);
-    if (item.body) prose(item.body, item.verbatim);
+    if (item.body) prose(exportEntryBody(item), item.verbatim, isStory ? 11.4 : 10);
     if (item.detail) plain(item.detail, 8.6, MUTED);
     if (links.length) {
       ensureSpace(18);
@@ -84,6 +84,7 @@ export async function renderPdfExport(report: ReportExport): Promise<Buffer> {
       }));
       doc.moveDown(0.27);
     }
+    if (item.quote) prose(item.quote, true, 9.4, MUTED, 14);
   }
   function chart(rows: ExportBar[], limit: number, suffix = '') {
     const labelWidth = 167, valueWidth = 52;
@@ -110,9 +111,9 @@ export async function renderPdfExport(report: ReportExport): Promise<Buffer> {
   if (report.original) plain(report.original.label, 9.5, ACCENT, report.original.href);
   if (report.reading.entries.length) {
     heading(report.reading.title);
-    report.reading.entries.forEach(entry => row(entry, false));
+    report.reading.entries.forEach(entry => row(entry, false, true));
   }
-  heading(report.contentsTitle);
+  if (outline.length) heading(report.contentsTitle);
   const tocWidth = WIDTH - 34;
   const tocRows = outline.map(item => {
     const options = { width: tocWidth, lineGap: 1.6 };
@@ -125,8 +126,13 @@ export async function renderPdfExport(report: ReportExport): Promise<Buffer> {
     doc.y = y + height + 5;
     return { page, y, destination: 0 };
   });
-  if (outline.length) doc.addPage();
+  function reportNotes() {
+    doc.moveDown(0.45);
+    plain(report.metadata, 8.4, MUTED);
+    plain(report.disclaimer, 8.1, MUTED);
+  }
   for (const [index, item] of outline.entries()) {
+    if (item.kind === 'appendix') reportNotes();
     heading(item.title, true, item.id);
     tocRows[index].destination = doc.bufferedPageRange().count;
     if (item.kind === 'metrics') {
@@ -142,9 +148,7 @@ export async function renderPdfExport(report: ReportExport): Promise<Buffer> {
       item.entries.forEach(entry => row(entry, item.kind === 'references'));
     }
   }
-  doc.moveDown(0.45);
-  plain(report.metadata, 8.4, MUTED);
-  plain(report.disclaimer, 8.1, MUTED);
+  if (!report.appendix) reportNotes();
   for (const row of tocRows) {
     doc.switchToPage(row.page);
     font(9.5, MUTED).text(String(row.destination), PAGE.left + tocWidth, row.y, { width: 34, align: 'right' });

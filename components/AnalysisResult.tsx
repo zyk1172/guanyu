@@ -148,11 +148,12 @@ function Badge({ children, className, title }: { children: React.ReactNode; clas
 }
 
 function Section({ title, children, aside, id }: { title: string; children: React.ReactNode; aside?: React.ReactNode; id?: string }) {
-  const label = id ? title.replace(/^\d+[.．、]\s*/u, '') : title;
+  const prefix = id ? /^(\d+[.．、])\s*/u.exec(title) : null;
+  const label = prefix ? title.slice(prefix[0].length) : title;
   return (
-    <Panel id={id} data-reading-section={id ? label : undefined} className="result-card">
+    <Panel id={id} data-reading-section={id ? label : undefined} data-reading-number={prefix?.[1]} className="result-card">
       <div className="mb-3 flex flex-col gap-2 border-b border-[var(--color-border)] pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <h2 data-reading-title={id ? '' : undefined} className="text-sm font-bold text-[var(--color-text)]">{label}</h2>
+        <h2 className="text-sm font-bold text-[var(--color-text)]">{title}</h2>
         {aside}
       </div>
       {children}
@@ -659,7 +660,7 @@ function AiCompletionButton({ auditId, reportLanguage }: { auditId: string; repo
 
   return (
     <>
-      <Button variant="secondary" type="button" onClick={() => setShowControls((value) => !value)} disabled={isGenerating}>
+      <Button variant="secondary" type="button" onClick={() => setShowControls((value) => !value)} disabled={isGenerating} aria-expanded={showControls}>
         {isGenerating ? text('generatingCompletion') : text('aiCompletion')}
       </Button>
       {showControls && (
@@ -674,7 +675,7 @@ function AiCompletionButton({ auditId, reportLanguage }: { auditId: string; repo
           </div>
         </div>
       )}
-      {error && <span className="w-full text-right text-xxs font-semibold text-[var(--color-danger)]">{error}</span>}
+      {error && <span role="alert" className="w-full text-sm text-[var(--color-danger)]">{error}</span>}
       {article && (
         <Panel className="w-full">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] pb-2">
@@ -691,7 +692,7 @@ function AiCompletionButton({ auditId, reportLanguage }: { auditId: string; repo
   );
 }
 
-function DownloadButton({ report, originalContent, qaMessages, auditId, canGenerateCard = false }: { report: QuickAnalysisResult | DeepAnalysisResult; originalContent?: string; qaMessages: ChatMessage[]; auditId?: string; canGenerateCard?: boolean }) {
+function ReportActions({ report, originalContent, qaMessages, auditId }: { report: QuickAnalysisResult | DeepAnalysisResult; originalContent?: string; qaMessages: ChatMessage[]; auditId?: string }) {
   const { t } = useUiLanguage();
   const reportLanguage = normalizeReportLanguage(report.meta.reportLanguage);
   const [includeOriginal, setIncludeOriginal] = useState(false);
@@ -758,8 +759,8 @@ function DownloadButton({ report, originalContent, qaMessages, auditId, canGener
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2">
-      {canIncludeOriginal && <label className="mr-2">
+    <div className="flex flex-wrap items-center gap-2">
+      {canIncludeOriginal && <label className="ui-label flex min-h-11 w-full cursor-pointer items-center gap-2">
         <Input type="checkbox" checked={withOriginal} onChange={event => setIncludeOriginal(event.target.checked)} disabled={!!exporting} />
         {t('export.includeOriginal')}
       </label>}
@@ -769,8 +770,8 @@ function DownloadButton({ report, originalContent, qaMessages, auditId, canGener
         {exporting === 'MARKDOWN' ? t('export.generating') : `${t('export.markdown', getReportText('exportMarkdown', reportLanguage))}${auditId ? ` · 1 ${t('billing.creditUnit')}` : ''}`}
       </Button>
       {auditId && <AiCompletionButton auditId={auditId} reportLanguage={reportLanguage} />}
-      {auditId && canGenerateCard && <GuanyuCardButton auditId={auditId} title={report.meta.title} reportLanguage={reportLanguage} />}
-      {exportError && <span role="alert" className="w-full text-right text-xxs font-semibold text-[var(--color-danger)]">{exportError}</span>}
+      {auditId && <GuanyuCardButton auditId={auditId} title={report.meta.title} reportLanguage={reportLanguage} />}
+      {exportError && <span role="alert" className="w-full text-sm text-[var(--color-danger)]">{exportError}</span>}
     </div>
   );
 }
@@ -936,7 +937,8 @@ export default function AnalysisResultView({ result: rawResult, reading, reportA
   const readingLimit = 12;
   const reportLanguage = normalizeReportLanguage(result.meta.reportLanguage);
   const fullReviewLabel = getReportText('fullReview', reportLanguage);
-  const exportLabel = getReportText('readerExports', reportLanguage);
+  const toolsLabel = getReportText('readerTools', reportLanguage);
+  const showReportActions = !auditId || canUpdateVerification || isQuick(result);
 
   useEffect(() => {
     const revealLinkedSection = () => {
@@ -973,12 +975,6 @@ export default function AnalysisResultView({ result: rawResult, reading, reportA
             <ReportBrief reading={reading} language={reportLanguage} />
             {auditId && <ButtonLink variant="secondary" href="#report-followup">{getReportText('readerFollowup', reportLanguage)}</ButtonLink>}
             {relatedCoverage}
-            <details className="workspace-disclosure" suppressHydrationWarning>
-              <summary>{exportLabel}</summary>
-              <div>
-                <DownloadButton report={result} originalContent={originalContent} qaMessages={qaMessages} auditId={isQuick(result) ? undefined : auditId} canGenerateCard={canUpdateVerification} />
-              </div>
-            </details>
             <details ref={fullReport} id="report-complete-review" data-reading-section={fullReviewLabel} className="workspace-disclosure" suppressHydrationWarning>
               <summary>{fullReviewLabel}</summary>
               <div className="space-y-4 sm:space-y-5">
@@ -994,6 +990,12 @@ export default function AnalysisResultView({ result: rawResult, reading, reportA
         {!isQuick(result) && <ReadingNavigation language={result.meta.reportLanguage} contentRef={contentRef} />}
       </div>
       {auditId && <InteractiveQA ref={qa} auditId={auditId} activeModel={followupModel} onBusyChange={setIsAsking} messages={qaMessages} onMessagesChange={setQaMessages} />}
+      {showReportActions && (
+        <Panel id="report-actions" aria-labelledby="report-actions-title" className="space-y-3">
+          <h2 id="report-actions-title" className="ui-panel-title">{toolsLabel}</h2>
+          <ReportActions report={result} originalContent={originalContent} qaMessages={qaMessages} auditId={!isQuick(result) && canUpdateVerification ? auditId : undefined} />
+        </Panel>
+      )}
       {auditId && <DiscussionBoard auditId={auditId} />}
     </div>
   );

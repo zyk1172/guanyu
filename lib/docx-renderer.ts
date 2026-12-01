@@ -4,7 +4,7 @@ import {
   TextRun, VerticalAlign, WidthType,
 } from 'docx';
 import sharp from 'sharp';
-import { buildReportExport, buildReportOutline, type ExportAudit, type ExportBar, type ExportEntry, type ExportLink, type ExportOptions, type ReportExport } from './report-export-content';
+import { buildReportExport, buildReportOutline, exportEntryBody, type ExportAudit, type ExportBar, type ExportEntry, type ExportLink, type ExportOptions, type ReportExport } from './report-export-content';
 import { getReportEmphasisRuns } from './report-emphasis';
 
 export type AuditForWord = ExportAudit;
@@ -40,23 +40,23 @@ export async function renderWordExport(report: ReportExport) {
     ...(i ? [run(' · ', { color: MUTED })] : []),
     link(entry),
   ]);
-  const heading = (title: string, sectionId?: string, pageBreakBefore = false) => new Paragraph({
+  const heading = (title: string, sectionId?: string) => new Paragraph({
     heading: sectionId ? HeadingLevel.HEADING_1 : HeadingLevel.HEADING_2,
     keepNext: true,
-    pageBreakBefore,
     spacing: { before: sectionId ? 216 : 110, after: 54, line: 285 },
     children: sectionId
       ? [new Bookmark({ id: sectionId, children: [run(title, { bold: true, size: 30 })] })]
       : [run(title, { bold: true, size: 23 })],
   });
-  const paragraphs = (value: string, options: { muted?: boolean; raw?: boolean } = {}) => value.split(/\n\s*\n/).filter(Boolean).map(block => new Paragraph({
-    spacing: { after: options.muted ? 68 : 85, line: 286 },
+  const paragraphs = (value: string, options: { muted?: boolean; raw?: boolean; quote?: boolean; story?: boolean } = {}) => value.split(/\n\s*\n/).filter(Boolean).map(block => new Paragraph({
+    spacing: { after: options.story ? 155 : options.muted ? 68 : 85, line: options.story ? 330 : 286 },
+    indent: options.quote ? { left: 280 } : undefined,
     children: block.split('\n').flatMap((line, i) => {
       const runs = options.raw ? [{ text: line, bold: false }] : getReportEmphasisRuns(line, report.emphasisPhrases);
-      return runs.map((part, j) => run(part.text, { bold: part.bold, color: options.muted ? MUTED : INK, size: options.muted ? 18 : 21, break: i && j === 0 ? 1 : undefined }));
+      return runs.map((part, j) => run(part.text, { bold: part.bold, color: options.muted ? MUTED : INK, size: options.story ? 23 : options.muted ? 18 : 21, break: i && j === 0 ? 1 : undefined }));
     }),
   }));
-  function entry(item: ExportEntry, reference = false) {
+  function entry(item: ExportEntry, reference = false, story = false) {
     const sourceLinks = item.links ?? [];
     if (reference) {
       return [new Paragraph({
@@ -69,7 +69,7 @@ export async function renderWordExport(report: ReportExport) {
     }
     return [
       ...(item.heading ? [heading(item.heading)] : []),
-      ...paragraphs(item.body || '', { raw: item.verbatim }),
+      ...paragraphs(exportEntryBody(item), { raw: item.verbatim, story }),
       ...(item.detail || sourceLinks.length ? [new Paragraph({
         spacing: { after: 90, line: 258 },
         children: [
@@ -78,6 +78,7 @@ export async function renderWordExport(report: ReportExport) {
           ...links(sourceLinks.map(source => ({ ...source, label: `[${source.label}]` }))),
         ],
       })] : []),
+      ...paragraphs(item.quote || '', { raw: true, muted: true, quote: true }),
     ];
   }
   async function chart(rows: ExportBar[], limit: number, columns: [string, string]) {
@@ -120,6 +121,10 @@ export async function renderWordExport(report: ReportExport) {
     ...paragraphs(report.gradesNote, { muted: true }),
   ] : [];
 
+  const reportNotes = [
+    ...paragraphs(report.metadata, { muted: true, raw: true }),
+    ...paragraphs(report.disclaimer, { muted: true, raw: true }),
+  ];
   const doc = new Document({
     title: report.title,
     styles: {
@@ -147,23 +152,23 @@ export async function renderWordExport(report: ReportExport) {
         })] : []),
         ...(report.reading.entries.length ? [
           heading(report.reading.title),
-          ...report.reading.entries.flatMap(row => entry(row)),
+          ...report.reading.entries.flatMap(row => entry(row, false, true)),
         ] : []),
-        new Paragraph({
+        ...(outline.length ? [new Paragraph({
           keepNext: true,
           spacing: { before: 240, after: 115 },
           children: [run(report.contentsTitle, { size: 30, bold: true })],
-        }),
+        })] : []),
         ...outline.map(item => new Paragraph({
           keepLines: true, spacing: { after: 60, line: 260 },
           children: [new InternalHyperlink({ anchor: item.id, children: [run(item.title, { linked: true, color: ACCENT })] })],
         })),
-        ...outline.flatMap((item, index) => [
-          heading(item.title, item.id, index === 0),
+        ...outline.flatMap(item => [
+          ...(item.kind === 'appendix' ? reportNotes : []),
+          heading(item.title, item.id),
           ...(item.kind === 'metrics' ? measures : item.kind === 'grades' ? grades : item.entries.flatMap(row => entry(row, item.kind === 'references'))),
         ]),
-        ...paragraphs(report.metadata, { muted: true, raw: true }),
-        ...paragraphs(report.disclaimer, { muted: true, raw: true }),
+        ...(report.appendix ? [] : reportNotes),
       ],
     }],
   });

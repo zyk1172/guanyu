@@ -24,7 +24,7 @@ export type ExportAudit = {
 export type ExportFollowup = { question: string; answer: string; sources: unknown; createdAt?: Date };
 export type ExportOptions = { followups?: ExportFollowup[]; includeOriginal?: boolean };
 export type ExportLink = { label: string; href: string };
-export type ExportEntry = { heading?: string; body?: string; detail?: string; links?: ExportLink[]; verbatim?: boolean };
+export type ExportEntry = { heading?: string; body?: string; detail?: string; links?: ExportLink[]; verbatim?: boolean; quote?: string; evidenceNumbers?: number[] };
 export type ExportSection = { title: string; entries: ExportEntry[] };
 export type ExportBar = { label: string; value: number };
 export type ExportMetric = ExportBar & { reason: string };
@@ -283,15 +283,23 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
     field(report, 'methodology'),
   ].filter(Boolean).join(' · ');
   const reading = buildReportReading(report, { title: audit.title, summary, originalContent: audit.originalContent });
+  const evidenceEntries: ExportEntry[] = [];
+  const evidenceNumbers = new Map<string, number>();
   const readingSection: ExportSection = {
     title: reportText('readerArticle'),
-    entries: reading.paragraphs.flatMap(paragraph => {
-      const entries: ExportEntry[] = [{ body: paragraph.text }];
-      for (const evidence of paragraph.evidence) {
+    entries: reading.paragraphs.map(paragraph => ({
+      body: paragraph.text,
+      evidenceNumbers: [...new Set(paragraph.evidence.map(evidence => {
+        const key = JSON.stringify(evidence);
+        const existing = evidenceNumbers.get(key);
+        if (existing) return existing;
+
+        const number = evidenceNumbers.size + 1;
+        evidenceNumbers.set(key, number);
+        evidenceEntries.push({ heading: `[${number}] ${evidence.finding || reportText('inspectEvidence')}` });
         if (evidence.originalQuote) {
-          entries.push({
-            body: evidence.originalQuote,
-            verbatim: true,
+          evidenceEntries.push({
+            quote: evidence.originalQuote,
             detail: reportText('originalExcerpt'),
             links: reading.originalUrl ? [{ label: reportText('showOriginal'), href: reading.originalUrl }] : undefined,
           });
@@ -301,19 +309,18 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
           const locator = source.page ? reportText('sourcePage').replace('{page}', source.page) : '';
           const sourceKind = source.kind === 'search' ? reportText('searchLead') : '';
           const excerpt = source.excerpt ? reportText('sourceExcerpt') : '';
-          entries.push({
-            body: source.excerpt,
-            verbatim: Boolean(source.excerpt),
+          evidenceEntries.push({
+            quote: source.excerpt,
             detail: [source.title, locator, sourceKind, excerpt].filter(Boolean).join(' · '),
             links: sourceLink ? [sourceLink] : undefined,
           });
         }
         if (!evidence.originalQuote && !evidence.sources.length) {
-          entries.push({ detail: reportText('missingReaderEvidence') });
+          evidenceEntries.push({ detail: reportText('missingReaderEvidence') });
         }
-      }
-      return entries;
-    }),
+        return number;
+      }))],
+    })),
   };
   const publisher = [
     reading.headline !== audit.title ? audit.title : '',
@@ -326,6 +333,7 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
   return {
     title: reading.headline,
     reading: readingSection,
+    readingEvidence: { title: reportText('readerEvidence'), entries: evidenceEntries },
     subtitle: label('新闻叙事审视报告', 'News Narrative Review Report'),
     contentsTitle: label('目录', 'Table of contents'),
     summaryTitle: label('摘要', 'Abstract'),
@@ -359,9 +367,10 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
 export type ReportExport = ReturnType<typeof buildReportExport>;
 
 export function buildReportOutline(report: ReportExport) {
-  const articleBodies = new Set(report.reading.entries.filter(item => !item.verbatim).map(item => item.body));
+  const articleBodies = new Set(report.reading.entries.map(item => item.body));
   const includeConclusion = report.conclusion && (!articleBodies.has(report.conclusion) || report.evidenceNote);
-  const sections: Array<ExportSection & { kind: 'text' | 'metrics' | 'grades' | 'references' | 'appendix' }> = [
+  const sections: Array<ExportSection & { kind: 'text' | 'evidence' | 'metrics' | 'grades' | 'references' | 'appendix' }> = [
+    { ...report.readingEvidence, kind: 'evidence' },
     { kind: 'text', title: report.summaryTitle, entries: report.summary && !articleBodies.has(report.summary) ? [{ body: report.summary }] : [] },
     { kind: 'text', title: report.conclusionLabel, entries: includeConclusion ? [{ body: report.conclusion, detail: report.evidenceNote }] : [] },
     { kind: 'metrics', title: report.metricsTitle, entries: [] },
@@ -380,12 +389,17 @@ export function buildReportOutline(report: ReportExport) {
         title: `${number}. ${section.title}`,
         entries: section.entries.map(entry => ({
           ...entry,
-          heading: entry.heading && section.kind !== 'references'
+          heading: entry.heading && section.kind !== 'references' && section.kind !== 'evidence'
             ? `${number}.${++subheading} ${entry.heading.replaceAll('\n', ' ')}`
             : entry.heading,
         })),
       };
     });
+}
+
+export function exportEntryBody(entry: ExportEntry) {
+  const notes = entry.evidenceNumbers?.map(number => `[${number}]`).join(' ');
+  return [entry.body, notes].filter(Boolean).join(' ');
 }
 
 export function renderMarkdownExport(report: ReportExport) {
@@ -395,8 +409,9 @@ export function renderMarkdownExport(report: ReportExport) {
   const sections = buildReportOutline(report);
   const renderEntry = (entry: ExportEntry) => [
     entry.heading && `### ${entry.heading}`,
-    entry.verbatim ? entry.body : entry.body && emphasizeReportMarkdown(entry.body, report.emphasisPhrases),
+    entry.verbatim ? entry.body : entry.body && emphasizeReportMarkdown(exportEntryBody(entry), report.emphasisPhrases),
     [entry.detail, ...(entry.links ?? []).map(markdownLink)].filter(Boolean).join(' · '),
+    entry.quote && entry.quote.split('\n').map(line => `> ${line.replace(/[\\`*_{}\[\]<>~|]/g, '\\$&')}`).join('\n'),
   ].filter(Boolean).join('\n\n');
   const body = [
     `# ${report.title}`,
@@ -436,5 +451,5 @@ export function renderMarkdownExport(report: ReportExport) {
     report.disclaimer,
   ].filter(Boolean).join('\n\n');
   const appendix = sections.find(section => section.kind === 'appendix');
-  return appendix ? `${body}\n\n## ${appendix.title}\n\n${appendix.entries[0].body}` : body;
+  return appendix ? `${body}\n\n## ${appendix.title}\n\n${appendix.entries.map(renderEntry).join('\n\n')}` : body;
 }
