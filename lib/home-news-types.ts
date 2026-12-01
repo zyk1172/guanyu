@@ -3,7 +3,7 @@ import type { RssHeadline, RssSource } from './rss-core.mjs';
 export const HOME_NEWS_REFRESH_MS = 60 * 60_000;
 export const HOME_NEWS_RETENTION_MS = 7 * 24 * HOME_NEWS_REFRESH_MS;
 
-export type HomeHeadline = RssHeadline & { publisher: string; feedRank: number; imageHref?: string };
+export type HomeHeadline = RssHeadline & { publisher: string; publisherName?: string; feedRank: number; imageHref?: string };
 export type NewsHeadlineIndex = { title: string; url: string; publishedAt: string; rank: number };
 export type HomeNewsStory = {
   id: string;

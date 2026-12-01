@@ -4,10 +4,11 @@ import { privacyHmacHash } from './privacy-hash';
 import { fetchFeedXml, getCachedFeedXml, loadRssSources, type RssSource } from './rss-service';
 import { parseHeadlineIndex, publisherKey, rankHomeNews, storyUrl } from './home-news-core';
 import { newsImageHref } from './news-media';
-import type { RssHeadline } from './rss-core.mjs';
+import { RSS_SOURCE_CATALOG, type RssHeadline } from './rss-core.mjs';
 import { HOME_NEWS_REFRESH_MS, HOME_NEWS_RETENTION_MS, type HomeHeadline, type HomeNewsPayload, type NewsHeadlineIndex } from './home-news-types';
 
 export type Snapshot = { headlines: HomeHeadline[]; index: NewsHeadlineIndex[]; sourceErrors: HomeNewsPayload['sourceErrors']; fetchedAt: string; indexAvailable: boolean };
+const publisherCatalog = new Map(RSS_SOURCE_CATALOG.map(source => [publisherKey(source.websiteUrl), source]));
 const RETRY_DELAY_MS = 2 * 60_000;
 export class FeedRefreshingError extends Error {}
 
@@ -27,7 +28,7 @@ export function homeNewsPayload(snapshot: Snapshot, sources: RssSource[], langua
     const sourceId = customIds.get(headline.sourceId);
     return sourceId ? { ...headline, id: `${sourceId}:${headline.url}`, sourceId } : headline;
   });
-  const headlineOnly = new Set(sources.filter(source => source.headlineOnly).map(source => source.id));
+  const feedsById = new Map(sources.map(source => [customIds.get(source.id) ?? source.id, source]));
   const now = Date.now();
   const sourceHeadlines: Record<string, HomeHeadline[]> = Object.fromEntries(
     sources.map(({ id }) => [customIds.get(id) ?? id, []]),
@@ -41,10 +42,16 @@ export function homeNewsPayload(snapshot: Snapshot, sources: RssSource[], langua
 
   function withMedia(headline: HomeHeadline): HomeHeadline {
     const published = Date.parse(headline.publishedAt);
+    const feed = feedsById.get(headline.sourceId);
+    const catalogSource = publisherCatalog.get(headline.publisher);
+    const publisher = catalogSource ?? (feed && publisherKey(feed.websiteUrl) === headline.publisher ? feed : undefined);
+    const publisherName = (language.startsWith('zh') ? publisher?.nameZh : undefined) || publisher?.name
+      || (feed?.region === 'custom' ? headline.publisher : headline.sourceName);
     return {
       ...headline,
+      publisherName,
       publishedAt: Number.isFinite(published) && published <= now + 300_000 ? headline.publishedAt : '',
-      imageHref: headlineOnly.has(headline.sourceId) ? undefined : newsImageHref(headline.url, headline.imageUrl),
+      imageHref: feed?.headlineOnly || catalogSource?.headlineOnly ? undefined : newsImageHref(headline.url, headline.imageUrl),
     };
   }
 

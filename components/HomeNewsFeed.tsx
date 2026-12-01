@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import Image from 'next/image';
 import { RefreshCw } from 'lucide-react';
 import Dialog from '@/components/ui/Dialog';
@@ -25,6 +25,47 @@ function NewsPhoto({ src }: { src?: string }) {
   const [failed,setFailed]=useState(false);
   return src && !failed ? <Image className="news-card-photo" src={src} width={640} height={360} alt="" unoptimized loading="lazy" onError={()=>setFailed(true)} /> : null;
 }
+const HOVER_TILT = '(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)';
+
+function NewsCard({ story, onOpen }: { story: HomeNewsStory; onOpen: () => void }) {
+  const frame = useRef(0);
+  const { headline } = story;
+
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  function tilt(event: PointerEvent<HTMLElement>) {
+    if (event.pointerType !== 'mouse' || !window.matchMedia(HOVER_TILT).matches) return;
+    const card = event.currentTarget;
+    const { clientX, clientY } = event;
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      const { left, top, width, height } = card.getBoundingClientRect();
+      if (!width || !height) return;
+      const position = (value: number, start: number, size: number) => Math.max(-1, Math.min(1, (value - start) / size * 2 - 1));
+      card.style.setProperty('--news-tilt-x', `${-2 * position(clientY, top, height)}deg`);
+      card.style.setProperty('--news-tilt-y', `${2.5 * position(clientX, left, width)}deg`);
+    });
+  }
+
+  function resetTilt(event: PointerEvent<HTMLElement>) {
+    cancelAnimationFrame(frame.current);
+    event.currentTarget.style.removeProperty('--news-tilt-x');
+    event.currentTarget.style.removeProperty('--news-tilt-y');
+  }
+
+  return <article className="news-card motion-news-card" onPointerMove={tilt} onPointerLeave={resetTilt} onPointerCancel={resetTilt}>
+    <div className="news-card-surface">
+      <NewsPhoto key={story.imageHref} src={story.imageHref} />
+      <Button variant="ghost" className="news-card-trigger" onClick={onOpen}>
+        <span className="news-card-copy">
+          <span className="news-card-source">{headline.publisherName || headline.sourceName || headline.publisher}</span>
+          <span className="news-card-title">{headline.title}</span>
+        </span>
+      </Button>
+    </div>
+  </article>;
+}
+
 function NewsDetail({ story, close, analyze, disabled, active, cost, asOf, signedIn }: {
   story: HomeNewsStory; close: () => void; analyze: () => void;
   disabled: boolean; active: boolean; cost: number | null; asOf: string; signedIn: boolean;
@@ -39,7 +80,7 @@ function NewsDetail({ story, close, analyze, disabled, active, cost, asOf, signe
   return <Dialog open onClose={close} title={headline.title} closeLabel={zh ? '关闭' : 'Close'}>
     <div className="space-y-4">
       <p className="news-detail-meta">
-        {headline.sourceName}
+        {headline.publisherName || headline.sourceName}
         {' · '}
         {validTime ? <time dateTime={headline.publishedAt}>
           {new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(headline.publishedAt))}
@@ -49,7 +90,7 @@ function NewsDetail({ story, close, analyze, disabled, active, cost, asOf, signe
       {story.isHot && <div className="news-detail-evidence">
         <p>{zh ? `${story.sourceCount} 个来源关注` : `Covered by ${story.sourceCount} sources`}</p>
         <ul>
-          {related.map(report => <li key={report.id}><a href={report.url} target="_blank" rel="noopener noreferrer">{report.sourceName} · {report.title}</a></li>)}
+          {related.map(report => <li key={report.id}><a href={report.url} target="_blank" rel="noopener noreferrer">{report.publisherName || report.sourceName} · {report.title}</a></li>)}
           {story.index && <li><a href={story.index.url} target="_blank" rel="noopener noreferrer">{zh ? 'Google 新闻头条' : 'Google News headline'}</a></li>}
         </ul>
       </div>}
@@ -222,7 +263,9 @@ function NewsFeed({ onSelect, busy, canAnalyze, cost, identity, signedIn }: Feed
       ? data.sourceHeadlines[selectedSource] || []
       : rankedStories.flatMap(story => story.reports).filter(report => selectedSource === 'all' || report.sourceId === selectedSource)
     ).map(asLatestStory).sort((a, b) => (Date.parse(b.latestAt) || 0) - (Date.parse(a.latestAt) || 0));
-  async function analyze(story:HomeNewsStory){if(choosing.current||busy)return;choosing.current=true;setActive(story.id);try{await onSelect({title:story.headline.title,url:story.headline.url,source:story.headline.sourceName,snippet:story.headline.summary||'',publishedAt:newsDate(story.headline.publishedAt),provider:'rss'})}finally{choosing.current=false;setActive('')}}
+  const visibleStories = stories.slice(0, limit);
+  const compactCards = visibleStories.some(story => !story.imageHref || !story.headline.imageUrl);
+  async function analyze(story:HomeNewsStory){if(choosing.current||busy)return;choosing.current=true;setActive(story.id);try{await onSelect({title:story.headline.title,url:story.headline.url,source:story.headline.publisherName || story.headline.sourceName,snippet:story.headline.summary||'',publishedAt:newsDate(story.headline.publishedAt),provider:'rss'})}finally{choosing.current=false;setActive('')}}
   return <section className="home-news" aria-label={zh?'RSS 新闻推荐':'RSS news recommendations'}>
     <div className="news-feed-toolbar">
       <NewsModeTabs mode={mode} zh={zh} onChange={next => { setMode(next); setLimit(6); }} />
@@ -237,13 +280,8 @@ function NewsFeed({ onSelect, busy, canAnalyze, cost, identity, signedIn }: Feed
     {data&&!data.hotCount&&mode==='latest'&&selectedSource==='all'&&<p role="status" className="motion-feedback news-feed-notice">{zh?'暂未发现有足够依据的热点，当前展示最新报道。':'No supported hot topics are available. Showing the latest reports.'}</p>}
     {error&&<div role="alert" className="motion-feedback news-feed-notice"><p>{error}</p><Button busy={refreshing} onClick={() => void load(true)}>{zh?'重试':'Retry'}</Button></div>}
     {initialLoad==='loading'&&!data?<p role="status" className="news-feed-loading">{zh?'正在同步新闻与热点…':'Loading news and topic coverage…'}</p>:stories.length?<>
-      <div className="news-card-grid">
-        {stories.slice(0, limit).map(story => <article className="news-card motion-news-card" key={story.headline.id}>
-          <NewsPhoto key={story.imageHref} src={story.imageHref} />
-          <Button variant="ghost" className="news-card-trigger" onClick={() => setSelected(story)}>
-            <span className="news-card-title">{story.headline.title}</span>
-          </Button>
-        </article>)}
+      <div className="news-card-grid" data-compact={compactCards}>
+        {visibleStories.map(story => <NewsCard key={story.headline.id} story={story} onOpen={() => setSelected(story)} />)}
       </div>
       {selected && <NewsDetail story={selected} asOf={data?.fetchedAt || ''} cost={cost} signedIn={signedIn}
         close={() => setSelected(null)} active={active === selected.id}
