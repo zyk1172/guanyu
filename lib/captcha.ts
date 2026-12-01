@@ -124,7 +124,7 @@ export async function verifyCaptcha(challengeId: string, answer: string, ip: str
   return consumed.count === 1;
 }
 
-export type EmailCodePurpose = 'register_email' | 'login_email' | 'password_reset' | 'access_email' | 'change_email';
+export type EmailCodePurpose = 'register_email' | 'login_email' | 'password_reset' | 'access_email' | 'change_email' | 'verify_account_email';
 
 export async function issueEmailVerificationCode(
   email: string,

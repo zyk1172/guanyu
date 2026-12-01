@@ -822,7 +822,7 @@ export default function AccountWorkspace({ account, isSuperAdmin, view = 'accoun
               )}
             </Panel>
           )}
-          {activeTab === 'info' && <Panel as="div" className="col-span-full"><AccountProfile /></Panel>}
+          {activeTab === 'info' && <Panel as="div" className="col-span-full"><AccountProfile onEmailVerified={fetchBilling} /></Panel>}
           <Panel as="div" className="system flex min-w-0 flex-col gap-4 space-y-4">
             {activeTab === 'info' && (
               <>

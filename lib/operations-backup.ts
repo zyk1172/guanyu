@@ -275,7 +275,11 @@ export async function restoreOperationsBackup(snapshot: OperationsBackupSnapshot
       const email = String(row.email || '').trim().toLowerCase();
       const current = currentVersions.get(email) || 0;
       const backup = Number(row.sessionVersion || 1);
-      return { ...row, sessionVersion: Math.max(current, backup) + 1 };
+      return {
+        ...row,
+        emailVerified: row.emailVerified ?? true,
+        sessionVersion: Math.max(current, backup) + 1,
+      };
     });
     if (restoredUsers.length) await tx.user.createMany({ data: restoredUsers as any });
     if (passkeyRows.length) await tx.passkey.createMany({ data: passkeyRows.map(row => ({

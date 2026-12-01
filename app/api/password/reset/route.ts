@@ -29,10 +29,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '两次输入的密码不一致。' }, { status: 400 });
     }
     const updated = await prisma.$transaction(async (tx) => {
-      const [account] = await tx.$queryRaw<Array<{ id: string; isBanned: boolean }>>`
-        SELECT "id", "isBanned" FROM "User" WHERE "email" = ${email} FOR UPDATE
+      const [account] = await tx.$queryRaw<Array<{ id: string; isBanned: boolean; emailVerified: boolean }>>`
+        SELECT "id", "isBanned", "emailVerified" FROM "User" WHERE "email" = ${email} FOR UPDATE
       `;
-      if (!account || account.isBanned || !await verifyEmailCodeTx(tx, email, code, 'password_reset')) return null;
+      if (!account?.emailVerified || account.isBanned || !await verifyEmailCodeTx(tx, email, code, 'password_reset')) return null;
 
       const nextUser = await tx.user.update({
         where: { id: account.id },

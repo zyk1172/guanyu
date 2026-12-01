@@ -49,7 +49,7 @@ export async function PATCH(request: NextRequest) {
         where: { userId: user.id, revokedAt: null },
         data: { revokedAt: new Date() },
       });
-      await queuePasswordChanged(tx, { userId: nextUser.id, email: nextUser.email });
+      if (nextUser.emailVerified) await queuePasswordChanged(tx, { userId: nextUser.id, email: nextUser.email });
       return nextUser;
     });
     scheduleEmailDelivery();

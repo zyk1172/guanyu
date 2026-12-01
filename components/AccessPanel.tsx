@@ -10,11 +10,11 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 
 const subscribe = () => () => {};
 const supported = () => typeof PublicKeyCredential !== 'undefined' && window.isSecureContext;
-export default function AccessPanel() {
+export default function AccessPanel({ returnHome }: { returnHome: boolean }) {
   const { language } = useUiLanguage();
   const text = (zh: string, en: string) => language.startsWith('zh') ? zh : en;
   const canPasskey = useSyncExternalStore(subscribe, supported, () => false);
-  const [mode, setMode] = useState<'email' | 'password'>('email');
+  const [mode, setMode] = useState<'email' | 'password'>('password');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -39,10 +39,10 @@ export default function AccessPanel() {
     try {
       if (mode === 'email' && !sentTo) {
         await post('/api/access/send-code', { email }); setSentTo(email); setCooldown(60);
-        setMessage(text('验证码已发送，10 分钟内有效。', 'Code sent. It expires in 10 minutes.'));
+        setMessage(text('如果该邮箱可用于验证码登录，请查收邮件。验证码 10 分钟内有效。', 'If this email can be used to sign in, check your inbox for a code. It expires in 10 minutes.'));
       } else {
         const data = await post(mode === 'email' ? '/api/access/verify' : '/api/login', mode === 'email' ? { email: sentTo, code } : { email, password });
-        window.location.assign(new URLSearchParams(window.location.search).get('callbackUrl') === '/' ? '/' : data.url);
+        window.location.assign(returnHome ? '/' : data.url);
       }
     } catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
@@ -54,7 +54,7 @@ export default function AccessPanel() {
       const optionsJSON = await post('/api/passkeys/options', { mode: 'login' });
       const assertion = await startAuthentication({ optionsJSON });
       const data = await post('/api/passkeys/verify', { mode: 'login', response: assertion });
-      window.location.assign(new URLSearchParams(window.location.search).get('callbackUrl') === '/' ? '/' : data.url);
+      window.location.assign(returnHome ? '/' : data.url);
     } catch {
       setError(text('通行密钥登录未完成。可重试，或使用邮箱继续。', 'Passkey sign-in did not finish. Retry or continue with email.'));
     } finally { setBusy(false); }
@@ -63,8 +63,8 @@ export default function AccessPanel() {
     <div className="absolute right-4 top-4"><LanguageSwitcher variant="auth" /></div>
     <Panel as="div" className="settings-form w-full max-w-md">
       <Link href="/" aria-label={text('返回首页', 'Home')}><Image src="/guanyu-icon.png" alt="观隅 Guanyu" width={44} height={44} className="mb-6 rounded-xl" priority /></Link>
-      <h1 className="font-bold text-[var(--color-text)]">{text('欢迎来到观隅', 'Welcome to Guanyu')}</h1>
-      <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-muted)]">{text('邮箱验证即可开始。首次使用会自动创建账号，无需设置密码。', 'Verify your email to get started. New here? An account is created automatically, with no password to set.')}</p>
+      <h1 className="font-bold text-[var(--color-text)]">{text('登录观隅', 'Sign in to Guanyu')}</h1>
+      <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-muted)]">{text('新用户可以先', 'New to Guanyu? ')}<Link href={returnHome ? '/register?callbackUrl=/' : '/register'} className="text-[var(--color-link)] underline">{text('创建账号', 'Create an account')}</Link>{text('。', '.')}</p>
       {canPasskey && <>
         <Button variant="primary" type="button" disabled={busy} onClick={signInWithPasskey} className="mt-6 w-full"><Fingerprint size={20} aria-hidden="true" />{text('使用通行密钥登录', 'Sign in with a passkey')}</Button>
         <p className="mt-2 text-center text-xs leading-relaxed text-[var(--color-text-muted)]">{text('已添加密钥？通过指纹、面容或设备解锁直接进入。', 'Already have a passkey? Use your fingerprint, face or device unlock.')}</p>
@@ -75,7 +75,7 @@ export default function AccessPanel() {
         {mode === 'email' && sentTo && <>
           <Button variant="ghost" type="button"  disabled={busy} onClick={() => { setSentTo(''); setCode(''); setMessage(''); setError(''); }}>{text('更换邮箱', 'Change email')}</Button>
           <label className="ui-label block">{text('邮箱验证码', 'Email code')}<Input autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required autoFocus value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} className="mt-2 w-full" placeholder="000000" /></label>
-          <Button variant="ghost" type="button" disabled={busy || cooldown > 0}  onClick={async () => { setBusy(true); setError(''); try { await post('/api/access/send-code', { email: sentTo }); setCooldown(60); setMessage(text('新的验证码已发送。', 'A new code has been sent.')); } catch (error) { setError((error as Error).message); } finally { setBusy(false); } }}>{cooldown ? text(`${cooldown} 秒后可重发`, `Resend in ${cooldown}s`) : text('重新发送验证码', 'Resend code')}</Button>
+          <Button variant="ghost" type="button" disabled={busy || cooldown > 0}  onClick={async () => { setBusy(true); setError(''); try { await post('/api/access/send-code', { email: sentTo }); setCooldown(60); setMessage(text('如果该邮箱可用于验证码登录，请查收新邮件。', 'If this email can be used to sign in, check your inbox for a new code.')); } catch (error) { setError((error as Error).message); } finally { setBusy(false); } }}>{cooldown ? text(`${cooldown} 秒后可重发`, `Resend in ${cooldown}s`) : text('重新发送验证码', 'Resend code')}</Button>
         </>}
         {mode === 'password' && <label className="ui-label block">{text('密码', 'Password')}<Input type="password" autoComplete="current-password" required maxLength={1024} value={password} onChange={event => setPassword(event.target.value)} className="mt-2 w-full" /></label>}
         {error && <p role="alert" className="rounded-lg bg-[var(--color-surface-muted)] p-3 text-sm text-[var(--color-danger)]">{error}</p>}
@@ -86,7 +86,7 @@ export default function AccessPanel() {
         <Button variant="ghost" type="button" disabled={busy} onClick={() => { setMode(mode === 'email' ? 'password' : 'email'); setSentTo(''); setError(''); setMessage(''); }}>{mode === 'email' ? text('已有密码？使用密码登录', 'Have a password? Sign in with it') : text('使用邮箱验证码', 'Use an email code')}</Button>
         {mode === 'password' && <Link href="/forgot-password">{text('忘记密码', 'Forgot password')}</Link>}
       </div>
-      <div className="mt-6 border-t border-[var(--color-border)] pt-4 text-xs leading-relaxed text-[var(--color-text-muted)]"><Link href="/demo" className="text-[var(--color-link)] underline">{text('先看示例报告', 'Explore a sample report')}</Link>{text('，无需登录。添加通行密钥后，下次可通过设备解锁登录；仍可用邮箱恢复访问。', ', no sign-in needed. Add a passkey after signing in for faster access next time. Email remains available for recovery.')}</div>
+      <div className="mt-6 border-t border-[var(--color-border)] pt-4 text-xs leading-relaxed text-[var(--color-text-muted)]"><Link href="/demo" className="text-[var(--color-link)] underline">{text('先看示例报告', 'Explore a sample report')}</Link>{text('，无需登录。', ', no sign-in needed.')}</div>
     </Panel>
   </main>;
 }

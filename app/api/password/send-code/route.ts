@@ -28,8 +28,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '图形验证码错误或已过期，请刷新后重试。' }, { status: 400 });
     }
     await reserveAccessAttempt('legacy-email-code', ip, 5);
-    const account = await prisma.user.findUnique({ where: { email }, select: { email: true, isBanned: true } });
-    if (account && !account.isBanned) {
+    const account = await prisma.user.findUnique({ where: { email }, select: { emailVerified: true, isBanned: true } });
+    if (account?.emailVerified && !account.isBanned) {
       await sendLegacyVerificationCode(email, ip, 'password_reset', sendPasswordResetCodeEmail);
     }
     return NextResponse.json({ ok: true, message: SUCCESS_MESSAGE });

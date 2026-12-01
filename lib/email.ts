@@ -510,9 +510,9 @@ export async function notifyUserPendingOrder(input: {
 export async function queueReportCompleted(tx: Prisma.TransactionClient, auditId: string) {
   const audit = await tx.audit.findUnique({
     where: { id: auditId },
-    select: { id: true, userId: true, reportLanguage: true, user: { select: { email: true } } },
+    select: { id: true, userId: true, reportLanguage: true, user: { select: { email: true, emailVerified: true } } },
   });
-  if (!audit?.user.email) return;
+  if (!audit?.user.emailVerified) return;
   const url = appUrl(`/audits/${encodeURIComponent(audit.id)}`);
   const zh = (audit.reportLanguage || '').startsWith('zh');
   const subject = zh ? '观隅报告已完成' : 'Your Guanyu report is ready';

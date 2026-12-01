@@ -15,6 +15,7 @@ async function main() {
   const [{ prisma }] = await Promise.all([import('../lib/prisma')]);
   const user = await prisma.user.findUnique({ where: { email } });
   if (!user) throw new Error(`No account found for ${email}.`);
+  if (!user.emailVerified) throw new Error('The account email must be verified before granting administrator access.');
   await prisma.user.update({
     where: { id: user.id },
     data: { role: 'super_admin' },
