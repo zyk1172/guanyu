@@ -16,7 +16,21 @@ try {
   users.push(other.id);
   const demo = getDemoReport();
   const original = `${demo.originalContent}\nLoading...\nhide caption\n原文保留**字面星号**和链接 https://source.example/a?x=1&y=2`;
-  const audit = await prisma.audit.create({ data: { userId: owner.id, title: '【虚构材料】导出重点格式验证', source: 'Local fictional fixture', publishedAt: '', originalContent: original, newsSummary: demo.report.newsSummary, auditResultJson: JSON.stringify(demo.report), modelName: 'local-static-fixture', reasoningDepth: 'medium', analysisMode: 'deep', reportLanguage: 'zh-CN', reportVersion: 1 } });
+  const originalQuote = demo.report.keyFindings[0].originalQuote!;
+  const report = {
+    ...demo.report,
+    keyFindings: demo.report.keyFindings.map(finding => ({
+      ...finding, sourceUrls: ['https://evidence.example/survey.pdf#page=5', 'https://evidence.example/lead'],
+    })),
+    onlineVerification: {
+      ...demo.report.onlineVerification,
+      verifiedSources: [
+        { title: '模拟图书馆问卷', url: 'https://evidence.example/survey.pdf#page=5', retrievedAs: 'page', excerpt: '试点问卷不覆盖所有居民。' },
+        { title: '模拟检索线索', url: 'https://evidence.example/lead', retrievedAs: 'search', excerpt: '仅检索摘要不应显示成原文。' },
+      ],
+    },
+  };
+  const audit = await prisma.audit.create({ data: { userId: owner.id, title: '【虚构材料】导出重点格式验证', source: 'Local fictional fixture', publishedAt: '', originalContent: original, newsSummary: demo.report.newsSummary, auditResultJson: JSON.stringify(report), modelName: 'local-static-fixture', reasoningDepth: 'medium', analysisMode: 'deep', reportLanguage: 'zh-CN', reportVersion: 1 } });
   const base = new URL(process.env.NEXTAUTH_URL || 'http://localhost');
   const token = await encode({ secret: process.env.NEXTAUTH_SECRET!, token: { id: owner.id, sessionVersion: owner.sessionVersion } });
   const otherToken = await encode({ secret: process.env.NEXTAUTH_SECRET!, token: { id: other.id, sessionVersion: other.sessionVersion } });
@@ -26,8 +40,8 @@ try {
   const post = async (req: NextRequest) => { const response = await POST(req, ctx); assert.ok(response); return response; };
   const get = async (req: NextRequest) => { const response = await GET(req, ctx); assert.ok(response); return response; };
   const formats = ['PDF', 'WORD', 'MARKDOWN'] as const;
-  const versions = { PDF: '11', WORD: '7', MARKDOWN: '6' };
-  const oldVersions = { PDF: '10', WORD: '6', MARKDOWN: '5' };
+  const versions = { PDF: '12', WORD: '8', MARKDOWN: '7' };
+  const oldVersions = { PDF: '11', WORD: '7', MARKDOWN: '6' };
 
   const concurrent = await Promise.all([
     post(request('WORD')),
@@ -81,8 +95,9 @@ try {
       assert.equal(bytes.subarray(0, 5).toString(), '%PDF-');
       assert.match(bytes.toString('latin1'), /NotoSansSC-Regular/);
       assert.match(bytes.toString('latin1'), /NotoSansSC-Bold/);
+      assert.ok(bytes.toString('latin1').includes('https://evidence.example/survey.pdf#page=5'));
       const pdf = await PDFDocument.load(bytes);
-      assert.ok(pdf.getPageCount() <= 6, 'the compact fixture gains a contents page without extra footer pages');
+      assert.ok(pdf.getPageCount() <= 6, 'the compact report fits without extra footer pages');
       assert.ok(pdf.catalog.has(PDFName.of('Outlines')));
       assert.ok(pdf.getPages().some(page => (page.node.Annots()?.size() || 0) >= 4), 'the contents links to the report chapters');
     }
@@ -91,6 +106,9 @@ try {
       assert.ok(documentXml, 'the Word archive contains its document XML');
       const xml = strFromU8(documentXml);
       assert.ok(xml.includes('新闻解读') && xml.indexOf('新闻解读') < xml.indexOf('目录'));
+      assert.ok(xml.indexOf('[1]') < xml.indexOf('目录') && xml.indexOf('出处与证据') < xml.indexOf(originalQuote));
+      assert.ok(xml.includes('试点问卷不覆盖所有居民。'));
+      assert.ok(!xml.includes('仅检索摘要不应显示成原文。'));
       assert.match(xml, /w:anchor="section_1"/);
       assert.match(xml, /w:name="section_1"/);
       assert.match(xml, /w:val="Subtitle"/);
@@ -100,7 +118,15 @@ try {
     if (format === 'MARKDOWN') {
       assert.ok(bytes.toString().includes('**'));
       const markdown = bytes.toString();
-      assert.match(markdown, /\n## 新闻解读\n[\s\S]+\n## 1\. /);
+      const [story, details] = markdown.split('## 1. 出处与证据');
+      assert.match(story, /## 新闻解读/);
+      assert.match(story, /\[1\]/);
+      assert.doesNotMatch(story, /^> /m);
+      assert.ok(details, 'evidence is grouped below the article');
+      assert.ok(details.includes(`> ${originalQuote}`));
+      assert.match(details, /https:\/\/evidence\.example\/survey\.pdf#page=5/);
+      assert.match(details, /> 试点问卷不覆盖所有居民。/);
+      assert.doesNotMatch(details, /仅检索摘要不应显示成原文。/);
       assert.match(markdown, /## \d+\. 已完成追问/);
       assert.match(markdown, /这项核验材料是什么？/);
       assert.match(markdown, /第二段/);

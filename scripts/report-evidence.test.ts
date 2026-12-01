@@ -81,15 +81,16 @@ test('reader paragraphs show and export the same traceable evidence, including a
     reportLanguage: 'en-US', reportVersion: 1,
   });
   const markdown = renderMarkdownExport(report);
-  const firstSection = markdown.slice(0, markdown.indexOf('\n## 1.'));
+  const [firstSection, notes] = markdown.split('## 1. Sources and evidence');
   assert.equal(report.title, reading.headline);
   assert.match(firstSection, /## The story/);
   assert.match(firstSection, /Support reached 60%/);
-  assert.match(firstSection, /data\.pdf#page=3/);
-  assert.match(firstSection, /Page 3/);
-  assert.match(firstSection, /Search lead/);
-  assert.doesNotMatch(firstSection, /invented\.example|An unconfirmed snippet/);
-  assert.ok(firstSection.indexOf('Support reached 60%') < firstSection.indexOf('data.pdf#page=3'));
+  assert.match(firstSection, /\[1\]/);
+  assert.doesNotMatch(firstSection, /data\.pdf|^> /m);
+  assert.match(notes, /data\.pdf#page=3/);
+  assert.match(notes, /Page 3/);
+  assert.match(notes, /Search lead/);
+  assert.doesNotMatch(markdown, /invented\.example|An unconfirmed snippet/);
 });
 
 test('invalid reader prose falls back to the saved summary and findings', () => {
