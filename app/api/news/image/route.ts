@@ -1,4 +1,4 @@
-import { cachedNewsThumbnail, readImageTicket } from '@/lib/news-media';
+import { cachedNewsThumbnail, NewsImageBusyError, readImageTicket } from '@/lib/news-media';
 
 export const runtime = 'nodejs';
 export const maxDuration = 20;
@@ -9,5 +9,8 @@ export async function GET(request: Request) {
   try {
     const data = await cachedNewsThumbnail(ticket);
     return new Response(new Uint8Array(data), { headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=1800', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" } });
-  } catch { return new Response(null, { status: 404, headers: { 'Cache-Control': 'public, max-age=60' } }); }
+  } catch (error) {
+    if (error instanceof NewsImageBusyError) return new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '2' } });
+    return new Response(null, { status: 404, headers: { 'Cache-Control': 'public, max-age=60' } });
+  }
 }

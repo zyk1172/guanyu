@@ -177,10 +177,6 @@ label:has(.ui-file.sr-only):focus-within { outline: 2px solid var(--color-primar
 .motion-tabs::before { position: absolute; inset: 0 auto 0 0; z-index: -1; width: calc((100% - 4px) / 2); border-radius: var(--ui-control-radius); background: var(--color-primary-soft); content: ''; pointer-events: none; transition: transform var(--motion-enter-duration) var(--motion-ease); }
 .motion-tabs[data-mode='latest']::before { transform: translateX(calc(100% + 4px)); }
 .motion-tabs .ui-button[aria-pressed='true'] { background: transparent; }
-.news-card { transition: border-color var(--ui-feedback-duration) ease-out, background-color var(--ui-feedback-duration) ease-out; }
-@media (hover: hover) {
-  .news-card:hover { border-color: var(--color-border-strong); background: var(--color-card-hover); }
-}
 .news-analysis-disclosure > summary svg { transition: transform var(--motion-enter-duration) var(--motion-ease); }
 
 @media (prefers-reduced-motion: no-preference) {

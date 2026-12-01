@@ -4,8 +4,8 @@ import sharp from 'sharp';
 import { parseRssXml } from '../lib/rss-core.mjs';
 import { newsImageUrl } from '../lib/news-image-core.mjs';
 import { parseHeadlineIndex, publisherKey, rankHomeNews } from '../lib/home-news-core';
-import { coverFromHtml, fetchNewsThumbnail, newsImageHref, readImageTicket } from '../lib/news-media';
-import { loadHomeSnapshot } from '../lib/home-news-service';
+import { cachedNewsThumbnail, coverFromHtml, fetchNewsThumbnail, NewsImageBusyError, newsImageHref, readImageTicket } from '../lib/news-media';
+import { homeNewsPayload, loadHomeSnapshot } from '../lib/home-news-service';
 import { adoptSharedNews } from '../lib/home-news-client';
 import type { HomeHeadline } from '../lib/home-news-types';
 const now=Date.parse('2026-11-05T08:00:00Z');
@@ -22,6 +22,24 @@ test('RSS supplies bounded plain-text excerpts, real media variants and encoded-
  const html=parseRssXml('<rss><channel><item><title>Fixture</title><link>https://news.example/story</link><description>A short excerpt.</description><content:encoded>&lt;div&gt;&lt;img src="https://images.example/photo.webp"/&gt;&lt;img src="https://images.example/rss-pixel.png" width="1"/&gt;&lt;/div&gt;</content:encoded></item></channel></rss>',source)[0];
  assert.equal(html.imageUrl,'https://images.example/photo.webp');assert.equal(html.summary,'A short excerpt.');
 });
+test('lazy and responsive RSS images and People.cn photos belong to the matched article', () => {
+  const feed = `<rss><channel><item><title>Fixture</title><link>https://news.example/story</link>
+    <description><![CDATA[<picture><source data-srcset="/photo-small.webp 320w, /photo.webp 720w, /photo-large.webp 1600w"><img src="/logo.png"></picture>]]></description>
+  </item></channel></rss>`;
+  assert.equal(parseRssXml(feed, source)[0].imageUrl, 'https://news.example/photo.webp');
+
+  const page = `<div id="rm_topline">
+    <a href="/n1/2026/1201/story.html">标题</a>
+    <a href="/n1/2026/1201/story.html"><img data-original="//people.com.cn/photos/story.jpg" src="/spacer.png"></a>
+    <a href="/n1/2026/1201/other.html">另一则新闻</a>
+  </div>`;
+  const htmlSource = { ...source, feedUrl: 'https://www.people.com.cn/', feedFormat: 'html' as const };
+  const headlines = parseRssXml(page, htmlSource);
+  assert.equal(headlines[0].imageUrl, 'https://people.com.cn/photos/story.jpg');
+  assert.equal(headlines[1].imageUrl, undefined);
+  assert.equal(parseRssXml(page, { ...htmlSource, headlineOnly: true })[0].imageUrl, undefined);
+});
+
 test('news candidates reject private, credential-bearing, non-web, logo and tracking image URLs',()=>{
  for(const value of ['file:///x','javascript:alert(1)','data:image/png;base64,AAAA','http://127.0.0.1/a.jpg','http://2130706433/a.jpg','http://[::1]/a.jpg','http://user:pass@images.example/a.jpg','http://10.0.0.1/a.jpg','http://172.20.0.1/a.jpg','http://100.64.0.1/a.jpg','https://images.example/logo.png','https://images.example/rss-pixel.png','https://images.example/a.svg'])assert.equal(newsImageUrl(value),'',value);
  assert.equal(newsImageUrl('/photo.jpg','https://news.example/article'),'https://news.example/photo.jpg');
@@ -66,6 +84,19 @@ test('different feed proxies cannot inflate the number of actual article publish
  assert.deepEqual(snapshot.headlines.map(item=>item.publisher),['bbc','bbc']);
  const stories=rankHomeNews(snapshot.headlines,[],{now});assert.equal(stories[0].sourceCount,1);assert.equal(stories[0].isHot,false);
 });
+test('home cards attribute known publishers through aggregator feeds and retain headline-only controls', () => {
+  process.env.HASH_PEPPER ||= 'home-news-test-only';
+  const feed = { ...source, id: 'aggregator', name: 'Feed aggregator', nameZh: '聚合订阅', region: 'custom' as const, country: '', websiteUrl: 'https://news.example', rssAvailability: 'user_configured' as const, termsNote: '' };
+  const snapshot = { fetchedAt: new Date().toISOString(), index: [], indexAvailable: false, sourceErrors: [], headlines: [
+    item('BBC 实际发布的报道', 'bbc', 0, { sourceId: feed.id, url: 'https://www.bbc.co.uk/news/fixture', publishedAt: new Date().toISOString() }),
+    item('标题和链接来源的报道', 'theconversation.com', 0, { sourceId: feed.id, url: 'https://theconversation.com/fixture', publishedAt: new Date().toISOString(), imageUrl: 'https://images.example/fixture.jpg' }),
+  ] };
+  const payload = homeNewsPayload(snapshot, [feed], 'zh-CN');
+  const headlines = payload.stories.map(story => story.headline);
+  assert.equal(headlines.find(headline => headline.publisher === 'bbc')?.publisherName, 'BBC 新闻');
+  assert.equal(headlines.find(headline => headline.publisher === 'theconversation.com')?.imageHref, undefined);
+});
+
 test('signed thumbnail tickets expire, reject tampering, and do not allow a caller-chosen open proxy',()=>{
  const previous=process.env.HASH_PEPPER;process.env.HASH_PEPPER='home-news-test-only';
  try{
@@ -91,6 +122,44 @@ test('image loading validates raster type, limits redirects and preserves same-a
  await assert.rejects(fetchNewsThumbnail({...ticket,image:''},{request:async()=>({status:200,headers:new Headers({'content-type':'text/html'}),body:Buffer.from('<meta property="og:image" content="http://127.0.0.1/a.jpg">')})}));
  await assert.rejects(fetchNewsThumbnail(ticket,{request:async()=>({status:200,headers:new Headers({'content-type':'image/png'}),body:Buffer.from('<svg><script>alert(1)</script></svg>')})}));
  assert.deepEqual(coverFromHtml('<meta property="og:image" content="/photo.jpg"><meta name="twitter:image" content="/logo.png">','https://news.example/article'),['https://news.example/photo.jpg']);
+});
+
+test('cover fallbacks use editorial images and skip unrelated page furniture', () => {
+  const html = `<article>
+    <div class="sharing"><img src="/large-qr.png"></div>
+    <aside><img src="/unrelated-story.jpg"></aside>
+    <picture><source srcset="/photo-large.webp 1600w, /photo.webp 720w"><img src="/spacer.png" data-src="/photo-fallback.jpg"></picture>
+    <div class="related-stories"><img src="/related.jpg"></div>
+  </article>`;
+  assert.deepEqual(coverFromHtml(html, 'https://news.example/story'), [
+    'https://news.example/photo.webp', 'https://news.example/photo-large.webp', 'https://news.example/photo-fallback.jpg',
+  ]);
+});
+
+test('a thumbnail burst queues bounded work without caching the overload as a missing photo', async () => {
+  process.env.HASH_PEPPER ||= 'home-news-test-only';
+  const png = await sharp({ create: { width: 100, height: 80, channels: 3, background: '#445566' } }).png().toBuffer();
+  let finish!: () => void;
+  const completion = new Promise<void>(resolve => { finish = resolve; });
+  let active = 0;
+  let peak = 0;
+  const request = async () => {
+    active++;
+    peak = Math.max(peak, active);
+    await completion;
+    active--;
+    return { status: 200, headers: new Headers({ 'content-type': 'application/octet-stream' }), body: png };
+  };
+  const ticket = (index: number) => ({ article: `https://burst.example/${index}`, image: `https://burst.example/photo-${index}.png`, expires: now + 60_000 });
+  const requests = Array.from({ length: 12 }, (_, index) => cachedNewsThumbnail(ticket(index), { request }));
+  try {
+    await assert.rejects(cachedNewsThumbnail(ticket(12), { request }), NewsImageBusyError);
+    assert.equal(peak, 6);
+  } finally {
+    finish();
+    await Promise.all(requests);
+  }
+  assert.equal((await sharp(await cachedNewsThumbnail(ticket(12), { request })).metadata()).format, 'webp');
 });
 
 test('manual news survives shared reads until a newer server version or source configuration is published', () => {
