@@ -1,47 +1,30 @@
-import { AccessError, reserveAccessAttempt } from '@/lib/access';
-import { NextRequest, NextResponse } from 'next/server';
-import { sendLegacyVerificationCode, verifyCaptcha } from '@/lib/captcha';
+import { z } from 'zod';
+import { NextResponse } from 'next/server';
+import { AccessError, accessError, emailSchema, guardAccountRequest, readAccessJson, reserveAccessAttempt } from '@/lib/access';
+import { exchangeRegistrationCaptcha, sendLegacyVerificationCode } from '@/lib/captcha';
 import { prisma } from '@/lib/prisma';
-import { getClientIp } from '@/lib/rate-limit';
-import { ensureRuntimeSchema } from '@/lib/db-bootstrap';
+import { requireClientIp } from '@/lib/rate-limit';
 import { sendRegisterCodeEmail } from '@/lib/email';
-import { sameOriginResponse } from '@/lib/request-security';
 
-export async function POST(request: NextRequest) {
+const schema = z.object({
+  email: emailSchema,
+  captchaId: z.string().min(1).max(64),
+  captchaAnswer: z.string().trim().min(1).max(32),
+});
+
+export async function POST(request: Request) {
   try {
-    const originError = sameOriginResponse(request);
-    if (originError) return originError;
-    await ensureRuntimeSchema();
-    const body = await request.json();
-    const email = String(body.email || '').trim().toLowerCase();
-    const captchaId = String(body.captchaId || '');
-    const captchaAnswer = String(body.captchaAnswer || '');
-
-    if (!email) {
-      return NextResponse.json({ error: '请输入邮箱地址。' }, { status: 400 });
-    }
-    if (!captchaId || !captchaAnswer) {
-      return NextResponse.json({ error: '请先完成图形验证码。' }, { status: 400 });
-    }
-
-    const ip = getClientIp(request);
-    const captchaOk = await verifyCaptcha(captchaId, captchaAnswer, ip);
-    if (!captchaOk) {
-      return NextResponse.json({ error: '图形验证码错误或已过期，请刷新后重试。' }, { status: 400 });
-    }
-
+    guardAccountRequest(request);
+    const { email, captchaId, captchaAnswer } = schema.parse(await readAccessJson(request));
+    const ip = requireClientIp(request);
     await reserveAccessAttempt('legacy-email-code', ip, 5);
-    const existing = await prisma.user.findUnique({ where: { email } });
-    if (existing) {
-      return NextResponse.json({ ok: true, message: '如果该邮箱可用于注册，验证码将在几分钟内发送。' });
-    }
+    const captchaProof = await exchangeRegistrationCaptcha(email, ip, captchaId, captchaAnswer);
+    if (!captchaProof) throw new AccessError('图形验证码错误或已过期，请刷新后重试。');
 
-    await sendLegacyVerificationCode(email, ip, 'register_email', sendRegisterCodeEmail);
-
-    return NextResponse.json({ ok: true, message: '如果该邮箱可用于注册，验证码将在几分钟内发送。' });
+    const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (!existing) await sendLegacyVerificationCode(email, ip, 'register_email', sendRegisterCodeEmail);
+    return NextResponse.json({ ok: true, captchaProof, message: '如果该邮箱可用于注册，验证码将在几分钟内发送。' });
   } catch (error) {
-    if (error instanceof AccessError) return NextResponse.json({ error: error.message }, { status: error.status });
-    console.error('[legacy-email-code] request failed');
-    return NextResponse.json({ error: '验证码请求暂时无法处理，请稍后重试。' }, { status: 500 });
+    return accessError(error);
   }
 }

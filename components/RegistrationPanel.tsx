@@ -8,15 +8,23 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
-function RegistrationVerification({ email, validateEmail }: { email: string; validateEmail: () => boolean }) {
+function RegistrationVerification({ email, validateEmail, disabled, onSending }: {
+  email: string;
+  validateEmail: () => boolean;
+  disabled: boolean;
+  onSending: (value: boolean) => void;
+}) {
   const { language, t } = useUiLanguage();
+  const zh = language.startsWith('zh');
   const [challenge, setChallenge] = useState<{ challengeId: string; image: string } | null>(null);
   const [answer, setAnswer] = useState('');
   const [loadingCaptcha, setLoadingCaptcha] = useState(true);
-  const [sentTo, setSentTo] = useState('');
+  const [proof, setProof] = useState<{ email: string; token: string } | null>(null);
+  const [showEmail, setShowEmail] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const normalizedEmail = email.trim().toLowerCase();
+  const captchaProof = proof?.email === normalizedEmail ? proof.token : '';
 
   const refreshCaptcha = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -40,6 +48,7 @@ function RegistrationVerification({ email, validateEmail }: { email: string; val
   }, [refreshCaptcha]);
 
   function reloadCaptcha() {
+    setProof(null);
     setError('');
     setLoadingCaptcha(true);
     void refreshCaptcha();
@@ -49,6 +58,7 @@ function RegistrationVerification({ email, validateEmail }: { email: string; val
     if (!validateEmail() || !challenge || !answer || sending || loadingCaptcha) return;
     setError('');
     setSending(true);
+    onSending(true);
     try {
       const response = await fetch('/api/register/send-code', {
         method: 'POST',
@@ -57,59 +67,66 @@ function RegistrationVerification({ email, validateEmail }: { email: string; val
       });
       const data = await response.json();
       if (!response.ok) {
-        setError(language.startsWith('zh') ? data.error : t('auth.codeSendFailed'));
+        setError(zh ? data.error : t('auth.codeSendFailed'));
         await refreshCaptcha();
         return;
       }
-      setSentTo(normalizedEmail);
+      setProof({ email: normalizedEmail, token: data.captchaProof });
       setAnswer('');
       setChallenge(null);
     } catch {
       setError(t('auth.codeSendFailed'));
     } finally {
       setSending(false);
+      onSending(false);
     }
   }
 
   return (
-    <div id="registration-verification" className="space-y-3">
-      <p className="text-sm text-[var(--color-text-muted)]">
-        {language.startsWith('zh') ? '填写收到的验证码，创建账号时就能验证邮箱。也可以直接注册，稍后验证。' : 'Enter the code to verify your email as you register. You can also create your account and verify later.'}
-      </p>
-      {challenge ? (
-        <>
-          <div>
-            <label className="ui-label block" htmlFor="register-captcha">{t('auth.captcha')}</label>
-            <div className="mt-2 flex items-stretch gap-2">
-              <Input id="register-captcha" name="" value={answer} onChange={event => setAnswer(event.target.value)} onKeyDown={event => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  void sendCode();
-                }
-              }} autoCapitalize="characters" autoComplete="off" spellCheck={false} className="min-w-0 flex-1" />
-              <Button variant="secondary" onClick={reloadCaptcha} className="captcha-button" aria-label={t('auth.refreshCaptcha')} disabled={sending || loadingCaptcha}>
-                {/* The CAPTCHA is a short-lived data URL. */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={challenge.image} alt={t('auth.captcha')} width={158} height={44} className="block h-full w-full object-contain" />
-              </Button>
-            </div>
-          </div>
-          <Button variant="secondary" onClick={() => void sendCode()} disabled={!answer || loadingCaptcha} busy={sending}>{t('auth.sendCode')}</Button>
-        </>
+    <div className="space-y-3">
+      {captchaProof ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input type="hidden" name="captchaProof" value={captchaProof} />
+          <p role="status" className="text-sm text-[var(--color-text-muted)]">{zh ? '图形验证码已通过' : 'Image verification passed'}</p>
+          <Button variant="ghost" onClick={reloadCaptcha} disabled={disabled}>{zh ? '重新验证' : 'Verify again'}</Button>
+        </div>
       ) : (
-        <Button variant="secondary" onClick={reloadCaptcha} busy={loadingCaptcha}>
-          {loadingCaptcha ? (language.startsWith('zh') ? '图形验证码加载中…' : 'Loading verification image…') : t('auth.refreshCaptcha')}
-        </Button>
+        <div>
+          <label className="ui-label block" htmlFor="register-captcha">{t('auth.captcha')}</label>
+          {challenge && <Input type="hidden" name="captchaId" value={challenge.challengeId} />}
+          <div className="mt-2 flex items-stretch gap-2">
+            <Input id="register-captcha" name="captchaAnswer" value={answer} onChange={event => setAnswer(event.target.value)} required maxLength={6} autoCapitalize="characters" autoComplete="off" spellCheck={false} className="min-w-0 flex-1" />
+            <Button variant="secondary" onClick={reloadCaptcha} className="captcha-button" aria-label={t('auth.refreshCaptcha')} disabled={disabled || sending || loadingCaptcha}>
+              {challenge ? (
+                // The CAPTCHA is a short-lived data URL.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={challenge.image} alt={t('auth.captcha')} width={158} height={44} className="block h-full w-full object-contain" />
+              ) : loadingCaptcha ? (zh ? '加载中…' : 'Loading…') : t('auth.refresh')}
+            </Button>
+          </div>
+        </div>
       )}
-      {sentTo && sentTo === normalizedEmail && (
-        <p role="status" className="text-sm text-[var(--color-text-muted)]">
-          {language.startsWith('zh') ? '如果该邮箱可用于注册，请查收验证码。验证码 10 分钟内有效。' : 'If this email can be used to register, check your inbox for a code. It expires in 10 minutes.'}
-        </p>
+      <Button variant="secondary" aria-expanded={showEmail} aria-controls={showEmail ? 'registration-email-verification' : undefined} onClick={() => setShowEmail(!showEmail)}>
+        {showEmail ? (zh ? '收起邮箱验证' : 'Hide email verification') : (zh ? '现在验证邮箱（可选）' : 'Verify email now (optional)')}
+      </Button>
+      {showEmail && (
+        <div id="registration-email-verification" className="space-y-3">
+          <p className="text-sm text-[var(--color-text-muted)]">
+            {zh ? '填写图形验证码后可以发送邮件。邮箱验证码可以留空，注册后再验证邮箱。' : 'Complete the image verification to request an email. You can leave the email code blank and verify after registering.'}
+          </p>
+          {captchaProof ? (
+            <p role="status" className="text-sm text-[var(--color-text-muted)]">
+              {zh ? '如果该邮箱可用于注册，请查收验证码。验证码 10 分钟内有效。' : 'If this email can be used to register, check your inbox for a code. It expires in 10 minutes.'}
+            </p>
+          ) : (
+            <Button variant="secondary" onClick={() => void sendCode()} disabled={disabled || !challenge || !answer || loadingCaptcha} busy={sending}>{t('auth.sendCode')}</Button>
+          )}
+          <label className="ui-label block">
+            {t('auth.emailCode')}
+            <Input key={normalizedEmail} name="emailCode" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} className="mt-2 w-full" />
+          </label>
+        </div>
       )}
-      <label className="ui-label block">
-        {t('auth.emailCode')}
-        <Input key={normalizedEmail} name="emailCode" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} className="mt-2 w-full" />
-      </label>
       {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
     </div>
   );
@@ -120,7 +137,7 @@ export default function RegistrationPanel({ returnHome }: { returnHome: boolean 
   const isChinese = language.startsWith('zh');
   const text = (zh: string, en: string) => isChinese ? zh : en;
   const [email, setEmail] = useState('');
-  const [showVerification, setShowVerification] = useState(false);
+  const [sendingCode, setSendingCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [error, setError] = useState('');
@@ -130,6 +147,7 @@ export default function RegistrationPanel({ returnHome }: { returnHome: boolean 
 
   async function register(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (sendingCode || passkeyBusy) return;
     const fields = Object.fromEntries(new FormData(event.currentTarget));
     if (fields.password !== fields.confirmPassword) {
       setError(t('auth.passwordMismatch'));
@@ -168,7 +186,7 @@ export default function RegistrationPanel({ returnHome }: { returnHome: boolean 
         <form className="mt-5 space-y-4" action="/api/register" method="post" onSubmit={register}>
           <label className="ui-label block">
             {text('邮箱', 'Email')}
-            <Input ref={emailInput} name="email" type="email" autoComplete="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} className="mt-2 w-full" />
+            <Input ref={emailInput} name="email" type="email" autoComplete="email" readOnly={sendingCode} required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} className="mt-2 w-full" />
           </label>
           <label className="ui-label block">
             {text('昵称', 'Nickname')}
@@ -185,12 +203,9 @@ export default function RegistrationPanel({ returnHome }: { returnHome: boolean 
             {t('auth.confirmPassword')}
             <Input name="confirmPassword" type="password" autoComplete="new-password" required minLength={8} maxLength={1024} className="mt-2 w-full" />
           </label>
-          <Button variant="secondary" aria-expanded={showVerification} aria-controls={showVerification ? 'registration-verification' : undefined} onClick={() => setShowVerification(!showVerification)}>
-            {showVerification ? text('收起邮箱验证', 'Hide email verification') : text('现在验证邮箱（可选）', 'Verify email now (optional)')}
-          </Button>
-          {showVerification && <RegistrationVerification email={email} validateEmail={() => emailInput.current?.reportValidity() ?? false} />}
+          <RegistrationVerification email={email} validateEmail={() => emailInput.current?.reportValidity() ?? false} disabled={busy || passkeyBusy} onSending={setSendingCode} />
           {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
-          <Button variant="primary" type="submit" busy={busy} disabled={passkeyBusy} className="w-full">
+          <Button variant="primary" type="submit" busy={busy} disabled={passkeyBusy || sendingCode} className="w-full">
             {busy ? text('正在创建…', 'Creating account…') : text('创建账号', 'Create account')}
           </Button>
         </form>
@@ -200,7 +215,7 @@ export default function RegistrationPanel({ returnHome }: { returnHome: boolean 
             <Link href={`/login?method=password${callbackQuery}`} className="text-[var(--color-link)] underline">{text('使用密码登录', 'Sign in with a password')}</Link>
             <Link href={loginHref} className="text-[var(--color-link)] underline">{t('auth.emailCodeLogin')}</Link>
           </div>
-          <PasskeySignInButton returnHome={returnHome} disabled={busy} variant="secondary" onBusyChange={setPasskeyBusy} />
+          <PasskeySignInButton returnHome={returnHome} disabled={busy || sendingCode} variant="secondary" onBusyChange={setPasskeyBusy} />
         </div>
         <div className="mt-6 border-t border-[var(--color-border)] pt-4 text-xs leading-relaxed text-[var(--color-text-muted)]">
           <Link href="/demo" className="text-[var(--color-link)] underline">{text('先看示例报告', 'Explore a sample report')}</Link>

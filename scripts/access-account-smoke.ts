@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { encode } from 'next-auth/jwt';
 import { prisma } from '../lib/prisma';
-import { createEmailVerificationCode } from '../lib/captcha';
+import { createEmailVerificationCode, exchangeRegistrationCaptcha } from '../lib/captcha';
 import { privacyHmacHash } from '../lib/privacy-hash';
 import { setSessionCookie } from '../lib/session-cookie';
 import { consumePasskeyChallenge, issuePasskeyChallenge, passkeyRelyingParty } from '../lib/passkeys';
@@ -23,6 +23,8 @@ import { GET as stats } from '../app/api/admin/traffic/route';
 
 const base = process.env.NEXTAUTH_URL || 'http://localhost:3000';
 const suffix = crypto.randomUUID();
+const ip = `2001:db8:${suffix.slice(0, 4)}:${suffix.slice(4, 8)}::1`;
+process.env.TRUST_PROXY_HEADERS = 'true';
 const address = `access-smoke-${suffix}@example.test`;
 const otherAddress = `other-${suffix}@example.test`;
 const registrationAddress = `register-${suffix}@example.test`;
@@ -30,7 +32,7 @@ const inlineAddress = `inline-${suffix}@example.test`;
 const unknownAddress = `unknown-${suffix}@example.test`;
 const users: string[] = [];
 const eventId = crypto.randomUUID();
-const req = (path: string, body?: unknown, cookie?: string, method = 'POST', extra: Record<string, string> = {}) => new NextRequest(new URL(path, base), { method, headers: { origin: new URL(base).origin, 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36', ...(cookie ? { cookie } : {}), ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const req = (path: string, body?: unknown, cookie?: string, method = 'POST', extra: Record<string, string> = {}) => new NextRequest(new URL(path, base), { method, headers: { origin: new URL(base).origin, 'x-forwarded-for': ip, 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36', ...(cookie ? { cookie } : {}), ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 const cookie = async (id: string, version = 1, recent = true) => {
   const response = NextResponse.json({});
   await setSessionCookie(response, { id, email: address, sessionVersion: version });
@@ -39,13 +41,34 @@ const cookie = async (id: string, version = 1, recent = true) => {
   return `next-auth.session-token=${value}`;
 };
 
+async function captchaFixture() {
+  const captchaAnswer = 'AB2345';
+  const record = await prisma.verificationCode.create({
+    data: {
+      email: `captcha:${suffix}`,
+      purpose: 'register_captcha',
+      codeHash: privacyHmacHash(captchaAnswer.toLowerCase()),
+      ipHash: privacyHmacHash(ip),
+      expiresAt: new Date(Date.now() + 60_000),
+    },
+  });
+  return { captchaId: record.id, captchaAnswer };
+}
+
 try {
   const registration = { name: '  新读者  ', email: registrationAddress.toUpperCase(), password: 'test-password-123', confirmPassword: 'test-password-123' };
   for (const input of [{ ...registration, name: '   ' }, { ...registration, email: 'invalid' }, { ...registration, password: 'short' }, { ...registration, confirmPassword: undefined }, { ...registration, confirmPassword: 'different-password' }]) {
     assert.equal((await register(req('/api/register', input))).status, 400);
   }
   assert.equal((await register(req('/api/register', registration, undefined, 'POST', { origin: 'https://other.example' }))).status, 403);
-  const signup = await register(req('/api/register', registration));
+  const missingCaptcha = await register(req('/api/register', registration));
+  assert.equal(missingCaptcha.status, 400);
+  assert.match((await missingCaptcha.json()).error, /图形验证码/);
+  const captcha = await captchaFixture();
+  const withCaptcha = { ...registration, ...captcha };
+  assert.equal((await register(req('/api/register', { ...withCaptcha, captchaAnswer: 'WRONG!' }))).status, 400);
+  assert.equal(await prisma.user.count({ where: { email: registrationAddress } }), 0);
+  const signup = await register(req('/api/register', withCaptcha));
   assert.equal(signup.status, 200);
   const registered = await prisma.user.findUniqueOrThrow({ where: { email: registrationAddress } });
   users.push(registered.id);
@@ -56,7 +79,8 @@ try {
   assert.equal(await prisma.emailDelivery.count({ where: { recipient: registrationAddress } }), 0);
   const signupCookie = signup.cookies.getAll().map(item => `${item.name}=${item.value}`).join('; ');
   assert.equal((await profile(req('/api/account/profile', { name: registered.name, country: '', gender: '' }, signupCookie, 'PATCH'))).status, 200);
-  assert.equal((await register(req('/api/register', registration))).status, 400);
+  assert.equal((await register(req('/api/register', withCaptcha))).status, 400);
+  assert.equal((await register(req('/api/register', { ...withCaptcha, email: unknownAddress }))).status, 400);
   assert.equal((await passwordLogin(req('/api/login', registration))).status, 200);
 
   const accessCode = await createEmailVerificationCode(registrationAddress, suffix, 'access_email');
@@ -86,7 +110,12 @@ try {
   assert.equal((await passwordLogin(req('/api/login', { ...registration, password: reset.password }))).status, 200);
 
   const inlineCode = await createEmailVerificationCode(inlineAddress, suffix, 'register_email');
-  const inlineSignup = { ...registration, email: inlineAddress };
+  const inlineCaptcha = await captchaFixture();
+  const captchaProof = await exchangeRegistrationCaptcha(inlineAddress, ip, inlineCaptcha.captchaId, inlineCaptcha.captchaAnswer);
+  assert.ok(captchaProof);
+  const inlineSignup = { ...registration, email: inlineAddress, captchaProof };
+  assert.equal((await register(req('/api/register', { ...inlineSignup, email: unknownAddress }))).status, 400);
+  assert.equal((await register(req('/api/register', inlineSignup, undefined, 'POST', { 'x-forwarded-for': '2001:db8::2' }))).status, 400);
   const wrongInlineCode = inlineCode === '000000' ? '111111' : '000000';
   assert.equal((await register(req('/api/register', { ...inlineSignup, emailCode: wrongInlineCode }))).status, 400);
   assert.equal(await prisma.user.count({ where: { email: inlineAddress } }), 0);
@@ -94,6 +123,10 @@ try {
   const inlineAccount = await prisma.user.findUniqueOrThrow({ where: { email: inlineAddress } });
   users.push(inlineAccount.id);
   assert.equal(inlineAccount.emailVerified, true);
+  const consumedProof = await prisma.verificationCode.findFirstOrThrow({
+    where: { email: inlineAddress, purpose: 'registration_captcha_proof', codeHash: privacyHmacHash(captchaProof) },
+  });
+  assert.ok(consumedProof.consumedAt);
   assert.ok(inlineAccount.signupBonusGrantedAt);
   assert.equal(await prisma.pointTransaction.count({ where: { userId: inlineAccount.id } }), 1);
 
@@ -154,11 +187,11 @@ try {
   assert.equal((await email(req('/api/account/email', { email: newAddress, code: newCode }, session, 'PATCH'))).status, 200);
   assert.equal((await profile(req('/api/account/profile', { name: '', gender: '', country: '' }, session, 'PATCH'))).status, 401);
   const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id } }); assert.equal(after.email, newAddress); assert.equal(after.creditBalanceCents, user.creditBalanceCents);
-  console.log('access/account smoke passed: password signup/optional inline verification/verification after signup/password recovery/legacy login/replay/bonus/profile/origin/session/ownership/challenge/traffic/email change');
+  console.log('access/account smoke passed: required CAPTCHA/password signup/optional inline verification/verification after signup/password recovery/legacy login/replay/bonus/profile/origin/session/ownership/challenge/traffic/email change');
 } finally {
   await prisma.pageView.deleteMany({ where: { id: eventId } });
   await prisma.emailDelivery.deleteMany({ where: { recipient: { in: [registrationAddress, inlineAddress] } } });
   await prisma.user.deleteMany({ where: { id: { in: users } } });
-  await prisma.verificationCode.deleteMany({ where: { OR: [{ email: { contains: suffix } }, { ipHash: privacyHmacHash(suffix) }] } });
+  await prisma.verificationCode.deleteMany({ where: { OR: [{ email: { contains: suffix } }, { ipHash: privacyHmacHash(suffix) }, { email: { endsWith: privacyHmacHash(ip) } }] } });
   await prisma.$disconnect();
 }

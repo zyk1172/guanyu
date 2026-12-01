@@ -4,7 +4,7 @@ import { Prisma } from '@/lib/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { assertValidPasswordInput, hashPassword } from '@/lib/password-core.mjs';
 import { setSessionCookie } from '@/lib/session-cookie';
-import { hasValidEmailCode, verifyEmailCodeTx } from '@/lib/captcha';
+import { consumeRegistrationCaptchaProofTx, hasValidEmailCode, verifyCaptchaTx, verifyEmailCodeTx } from '@/lib/captcha';
 import { scheduleEmailDelivery, queueWelcomeEmail } from '@/lib/email';
 import { grantSignupBonusTx } from '@/lib/billing';
 import { AccessError, emailSchema, guardAccountRequest, readAccessJson, reserveAccessAttempt } from '@/lib/access';
@@ -17,6 +17,9 @@ const registrationSchema = z.object({
   name: displayNameSchema.refine(Boolean),
   confirmPassword: z.string().min(1).max(1024),
   emailCode: z.string().trim().regex(/^\d{6}$/).or(z.literal('')).optional(),
+  captchaId: z.string().max(64).optional(),
+  captchaAnswer: z.string().trim().max(32).optional(),
+  captchaProof: z.string().max(64).optional(),
 });
 
 const DUPLICATE_EMAIL = '注册信息无法完成，请重新尝试或直接登录。';
@@ -39,7 +42,7 @@ export async function POST(request: NextRequest) {
     if (!registration.success) {
       return errorResponse('请填写有效的邮箱、昵称和两次密码。昵称最多 60 个字符。', wantsJson);
     }
-    const { email, password, name, confirmPassword, emailCode } = registration.data;
+    const { email, password, name, confirmPassword, emailCode, captchaId, captchaAnswer, captchaProof } = registration.data;
     try {
       assertValidPasswordInput(password);
     } catch (error) {
@@ -49,7 +52,11 @@ export async function POST(request: NextRequest) {
       return errorResponse('两次输入的密码不一致。', wantsJson);
     }
 
-    await reserveAccessAttempt('register', requireClientIp(request), 10);
+    if (!captchaProof && (!captchaId || !captchaAnswer)) {
+      return errorResponse('请完成图形验证码。', wantsJson);
+    }
+    const ip = requireClientIp(request);
+    await reserveAccessAttempt('register', ip, 10);
     if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
       return errorResponse(DUPLICATE_EMAIL, wantsJson);
     }
@@ -57,9 +64,15 @@ export async function POST(request: NextRequest) {
       return errorResponse(INVALID_CODE, wantsJson);
     }
 
-    const passwordHash = await hashPassword(password);
     const user = await prisma.$transaction(async tx => {
-      if (emailCode && !await verifyEmailCodeTx(tx, email, emailCode, 'register_email')) return null;
+      const captchaValid = captchaProof
+        ? await consumeRegistrationCaptchaProofTx(tx, email, ip, captchaProof)
+        : await verifyCaptchaTx(tx, captchaId!, captchaAnswer!, ip);
+      if (!captchaValid) return null;
+      if (emailCode && !await verifyEmailCodeTx(tx, email, emailCode, 'register_email')) {
+        throw new AccessError(INVALID_CODE);
+      }
+      const passwordHash = await hashPassword(password);
       const created = await tx.user.create({
         data: {
           email,
@@ -81,7 +94,7 @@ export async function POST(request: NextRequest) {
       return created;
     });
 
-    if (!user) return errorResponse(INVALID_CODE, wantsJson);
+    if (!user) return errorResponse('图形验证码错误或已过期，请刷新后重试。', wantsJson);
 
     const response = wantsJson
       ? NextResponse.json({ ok: true, url: '/account' })

@@ -91,7 +91,11 @@ export async function createCaptchaChallenge(ip: string) {
 }
 
 export async function verifyCaptcha(challengeId: string, answer: string, ip: string) {
-  const challenge = await prisma.verificationCode.findUnique({
+  return prisma.$transaction(tx => verifyCaptchaTx(tx, challengeId, answer, ip));
+}
+
+export async function verifyCaptchaTx(tx: Prisma.TransactionClient, challengeId: string, answer: string, ip: string) {
+  const challenge = await tx.verificationCode.findUnique({
     where: { id: challengeId },
   });
 
@@ -99,18 +103,18 @@ export async function verifyCaptcha(challengeId: string, answer: string, ip: str
   if (challenge.consumedAt || challenge.expiresAt.getTime() < Date.now()) return false;
   if (!challenge.ipHash || challenge.ipHash !== hashForStorage(ip)) return false;
   if (challenge.codeHash !== hashCode(answer)) {
-    await prisma.verificationCode.updateMany({
+    await tx.verificationCode.updateMany({
       where: { id: challenge.id, consumedAt: null, attemptCount: { lt: 3 } },
       data: { attemptCount: { increment: 1 } },
     });
-    await prisma.verificationCode.updateMany({
+    await tx.verificationCode.updateMany({
       where: { id: challenge.id, consumedAt: null, attemptCount: { gte: 3 } },
       data: { consumedAt: new Date() },
     });
     return false;
   }
 
-  const consumed = await prisma.verificationCode.updateMany({
+  const consumed = await tx.verificationCode.updateMany({
     where: {
       id: challenge.id,
       purpose: 'register_captcha',
@@ -118,6 +122,40 @@ export async function verifyCaptcha(challengeId: string, answer: string, ip: str
       expiresAt: { gt: new Date() },
       ipHash: hashForStorage(ip),
       codeHash: hashCode(answer),
+    },
+    data: { consumedAt: new Date() },
+  });
+  return consumed.count === 1;
+}
+
+const REGISTRATION_CAPTCHA_PROOF = 'registration_captcha_proof';
+
+export async function exchangeRegistrationCaptcha(email: string, ip: string, captchaId: string, answer: string) {
+  return prisma.$transaction(async tx => {
+    if (!await verifyCaptchaTx(tx, captchaId, answer, ip)) return null;
+    const proof = crypto.randomBytes(24).toString('base64url');
+    await tx.verificationCode.create({
+      data: {
+        email,
+        purpose: REGISTRATION_CAPTCHA_PROOF,
+        codeHash: privacyHmacHash(proof),
+        ipHash: hashForStorage(ip),
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+      },
+    });
+    return proof;
+  });
+}
+
+export async function consumeRegistrationCaptchaProofTx(tx: Prisma.TransactionClient, email: string, ip: string, proof: string) {
+  const consumed = await tx.verificationCode.updateMany({
+    where: {
+      email,
+      purpose: REGISTRATION_CAPTCHA_PROOF,
+      codeHash: privacyHmacHash(proof),
+      ipHash: hashForStorage(ip),
+      expiresAt: { gt: new Date() },
+      consumedAt: null,
     },
     data: { consumedAt: new Date() },
   });
