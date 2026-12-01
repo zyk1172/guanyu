@@ -61,7 +61,7 @@ try {
   for (const role of ['user', 'super_admin']) {
     const user = await prisma.user.create({
       data: {
-        email: `cutover-${role}-${tag}@example.test`, password: '!passwordless', role,
+        email: `cutover-${role}-${tag}@example.test`, password: '!passwordless', role, emailVerified: true,
         creditBalance: 10, creditBalanceCents: 1000, creditBalanceAmount: 10,
       },
     });

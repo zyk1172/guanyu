@@ -26,6 +26,7 @@ const suffix = crypto.randomUUID();
 const address = `access-smoke-${suffix}@example.test`;
 const otherAddress = `other-${suffix}@example.test`;
 const registrationAddress = `register-${suffix}@example.test`;
+const inlineAddress = `inline-${suffix}@example.test`;
 const unknownAddress = `unknown-${suffix}@example.test`;
 const users: string[] = [];
 const eventId = crypto.randomUUID();
@@ -39,8 +40,8 @@ const cookie = async (id: string, version = 1, recent = true) => {
 };
 
 try {
-  const registration = { name: '  新读者  ', email: registrationAddress.toUpperCase(), password: 'test-password-123' };
-  for (const input of [{ ...registration, name: '   ' }, { ...registration, email: 'invalid' }, { ...registration, password: 'short' }]) {
+  const registration = { name: '  新读者  ', email: registrationAddress.toUpperCase(), password: 'test-password-123', confirmPassword: 'test-password-123' };
+  for (const input of [{ ...registration, name: '   ' }, { ...registration, email: 'invalid' }, { ...registration, password: 'short' }, { ...registration, confirmPassword: undefined }, { ...registration, confirmPassword: 'different-password' }]) {
     assert.equal((await register(req('/api/register', input))).status, 400);
   }
   assert.equal((await register(req('/api/register', registration, undefined, 'POST', { origin: 'https://other.example' }))).status, 403);
@@ -83,6 +84,18 @@ try {
   assert.equal((await access(req('/api/access/verify', { email: registrationAddress, code: verifiedCode }))).status, 200);
   assert.equal((await resetPassword(req('/api/password/reset', reset))).status, 200);
   assert.equal((await passwordLogin(req('/api/login', { ...registration, password: reset.password }))).status, 200);
+
+  const inlineCode = await createEmailVerificationCode(inlineAddress, suffix, 'register_email');
+  const inlineSignup = { ...registration, email: inlineAddress };
+  const wrongInlineCode = inlineCode === '000000' ? '111111' : '000000';
+  assert.equal((await register(req('/api/register', { ...inlineSignup, emailCode: wrongInlineCode }))).status, 400);
+  assert.equal(await prisma.user.count({ where: { email: inlineAddress } }), 0);
+  assert.equal((await register(req('/api/register', { ...inlineSignup, emailCode: inlineCode }))).status, 200);
+  const inlineAccount = await prisma.user.findUniqueOrThrow({ where: { email: inlineAddress } });
+  users.push(inlineAccount.id);
+  assert.equal(inlineAccount.emailVerified, true);
+  assert.ok(inlineAccount.signupBonusGrantedAt);
+  assert.equal(await prisma.pointTransaction.count({ where: { userId: inlineAccount.id } }), 1);
 
   const unknownCode = await createEmailVerificationCode(unknownAddress, suffix, 'access_email');
   assert.equal((await access(req('/api/access/verify', { email: unknownAddress, code: unknownCode }))).status, 401);
@@ -141,10 +154,10 @@ try {
   assert.equal((await email(req('/api/account/email', { email: newAddress, code: newCode }, session, 'PATCH'))).status, 200);
   assert.equal((await profile(req('/api/account/profile', { name: '', gender: '', country: '' }, session, 'PATCH'))).status, 401);
   const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id } }); assert.equal(after.email, newAddress); assert.equal(after.creditBalanceCents, user.creditBalanceCents);
-  console.log('access/account smoke passed: password signup/verification/password recovery/legacy login/replay/bonus/profile/origin/session/ownership/challenge/traffic/email change');
+  console.log('access/account smoke passed: password signup/optional inline verification/verification after signup/password recovery/legacy login/replay/bonus/profile/origin/session/ownership/challenge/traffic/email change');
 } finally {
   await prisma.pageView.deleteMany({ where: { id: eventId } });
-  await prisma.emailDelivery.deleteMany({ where: { recipient: registrationAddress } });
+  await prisma.emailDelivery.deleteMany({ where: { recipient: { in: [registrationAddress, inlineAddress] } } });
   await prisma.user.deleteMany({ where: { id: { in: users } } });
   await prisma.verificationCode.deleteMany({ where: { OR: [{ email: { contains: suffix } }, { ipHash: privacyHmacHash(suffix) }] } });
   await prisma.$disconnect();

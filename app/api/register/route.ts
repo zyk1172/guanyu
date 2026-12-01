@@ -15,7 +15,7 @@ const registrationSchema = z.object({
   email: emailSchema,
   password: z.string().min(1).max(1024),
   name: displayNameSchema.refine(Boolean),
-  confirmPassword: z.string().max(1024).optional(),
+  confirmPassword: z.string().min(1).max(1024),
   emailCode: z.string().trim().regex(/^\d{6}$/).or(z.literal('')).optional(),
 });
 
@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
     const body = wantsJson ? await readAccessJson(request) : Object.fromEntries(await request.formData());
     const registration = registrationSchema.safeParse(body);
     if (!registration.success) {
-      return errorResponse('请填写有效的邮箱、密码和昵称。昵称最多 60 个字符。', wantsJson);
+      return errorResponse('请填写有效的邮箱、昵称和两次密码。昵称最多 60 个字符。', wantsJson);
     }
     const { email, password, name, confirmPassword, emailCode } = registration.data;
     try {
@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       return errorResponse((error as Error).message, wantsJson);
     }
-    if (confirmPassword !== undefined && password !== confirmPassword) {
+    if (password !== confirmPassword) {
       return errorResponse('两次输入的密码不一致。', wantsJson);
     }
 

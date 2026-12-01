@@ -2,19 +2,17 @@
 
 import { useUiLanguage } from '@/components/LanguageProvider';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
+import PasskeySignInButton from '@/components/PasskeySignInButton';
 import { Button, Input, Panel } from '@/components/ui/controls';
-import { ArrowRight, Fingerprint, Mail } from 'lucide-react';
+import { ArrowRight, Mail } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 
-const subscribe = () => () => {};
-const supported = () => typeof PublicKeyCredential !== 'undefined' && window.isSecureContext;
-export default function AccessPanel({ returnHome }: { returnHome: boolean }) {
+export default function AccessPanel({ returnHome, initialMode }: { returnHome: boolean; initialMode: 'email' | 'password' }) {
   const { language } = useUiLanguage();
   const text = (zh: string, en: string) => language.startsWith('zh') ? zh : en;
-  const canPasskey = useSyncExternalStore(subscribe, supported, () => false);
-  const [mode, setMode] = useState<'email' | 'password'>('password');
+  const [mode, setMode] = useState(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -47,29 +45,15 @@ export default function AccessPanel({ returnHome }: { returnHome: boolean }) {
     } catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
   }
-  async function signInWithPasskey() {
-    setBusy(true); setError(''); setMessage('');
-    try {
-      const { startAuthentication } = await import('@simplewebauthn/browser');
-      const optionsJSON = await post('/api/passkeys/options', { mode: 'login' });
-      const assertion = await startAuthentication({ optionsJSON });
-      const data = await post('/api/passkeys/verify', { mode: 'login', response: assertion });
-      window.location.assign(returnHome ? '/' : data.url);
-    } catch {
-      setError(text('通行密钥登录未完成。可重试，或使用邮箱继续。', 'Passkey sign-in did not finish. Retry or continue with email.'));
-    } finally { setBusy(false); }
-  }
   return <main className="auth-page relative flex min-h-screen items-center justify-center px-4 py-16">
     <div className="absolute right-4 top-4"><LanguageSwitcher variant="auth" /></div>
     <Panel as="div" className="settings-form w-full max-w-md">
       <Link href="/" aria-label={text('返回首页', 'Home')}><Image src="/guanyu-icon.png" alt="观隅 Guanyu" width={44} height={44} className="mb-6 rounded-xl" priority /></Link>
       <h1 className="font-bold text-[var(--color-text)]">{text('登录观隅', 'Sign in to Guanyu')}</h1>
       <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-muted)]">{text('新用户可以先', 'New to Guanyu? ')}<Link href={returnHome ? '/register?callbackUrl=/' : '/register'} className="text-[var(--color-link)] underline">{text('创建账号', 'Create an account')}</Link>{text('。', '.')}</p>
-      {canPasskey && <>
-        <Button variant="primary" type="button" disabled={busy} onClick={signInWithPasskey} className="mt-6 w-full"><Fingerprint size={20} aria-hidden="true" />{text('使用通行密钥登录', 'Sign in with a passkey')}</Button>
-        <p className="mt-2 text-center text-xs leading-relaxed text-[var(--color-text-muted)]">{text('已添加密钥？通过指纹、面容或设备解锁直接进入。', 'Already have a passkey? Use your fingerprint, face or device unlock.')}</p>
-        <div className="my-5 flex items-center gap-3 text-xs text-[var(--color-text-muted)]"><span className="h-px flex-1 bg-[var(--color-border)]" />{text('或使用邮箱', 'or use email')}<span className="h-px flex-1 bg-[var(--color-border)]" /></div>
-      </>}
+      <div className="empty:hidden mt-6">
+        <PasskeySignInButton returnHome={returnHome} disabled={busy} onBusyChange={setBusy} />
+      </div>
       <form className="mt-5 space-y-4" onSubmit={event => { event.preventDefault(); void submit(); }}>
         <label className="ui-label block">{text('邮箱', 'Email')}<Input autoComplete="email" type="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} disabled={busy || Boolean(sentTo)} className="mt-2 w-full" placeholder="you@example.com" /></label>
         {mode === 'email' && sentTo && <>
