@@ -1,14 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import Header from '@/components/Header';
 import { useUiLanguage } from '@/components/LanguageProvider';
 import { ActionLink, Button, ButtonLink, Input, Panel } from '@/components/ui/controls';
 import { formatOrderStatus } from '@/lib/account-display';
 import type { CheckoutOrder } from '@/lib/checkout';
+import { PRODUCT_CATALOG } from '@/lib/product-catalog';
 
 type Checkout = {
-  order: Omit<CheckoutOrder, 'createdAt' | 'paidAt' | 'fulfilledAt' | 'confirmedAt'>;
+  order: Omit<CheckoutOrder, 'createdAt' | 'paidAt' | 'fulfilledAt' | 'confirmedAt'> & { productId: string };
   channel: { kind: 'hosted'; url: string } | { kind: 'qr' } | null;
 };
 
@@ -82,7 +84,12 @@ export default function SecureCheckout({ id }: { id: string }) {
   const order = checkout?.order;
   const channel = checkout?.channel;
   const awaitingPayment = order?.status === 'CHECKOUT_PENDING';
-  const provider = order?.paymentMethod === 'paypal_qr' ? 'PayPal' : text('支付宝', 'Alipay');
+  const creem = order?.paymentMethod === 'creem';
+  const legacyPayPal = order?.paymentMethod === 'paypal_qr';
+  const provider = creem ? 'Creem' : legacyPayPal ? 'PayPal' : text('支付宝', 'Alipay');
+  const packageName = creem && !zh && (order.productId === 'STARTER' || order.productId === 'PRO')
+    ? PRODUCT_CATALOG[order.productId].name['en-US']
+    : order?.packageName;
 
   return <>
     <Header />
@@ -94,8 +101,8 @@ export default function SecureCheckout({ id }: { id: string }) {
         {unauthenticated && <p>{text('登录后可从账户页的“我的订单”继续付款。', 'After signing in, return through My orders in your account.')}</p>}
         {order && <>
           <dl className="space-y-2">
-            <div className="flex flex-wrap justify-between gap-x-3"><dt>{text('套餐', 'Package')}</dt><dd>{order.packageName} · {order.points} {text('点', 'credits')}{order.proAccessDays > 0 && ` · Pro ${order.proAccessDays} ${text('天', 'days')}`}</dd></div>
-            <div className="flex flex-wrap justify-between gap-x-3"><dt>{text('应付金额', 'Amount due')}</dt><dd className="font-semibold tabular-nums">{new Intl.NumberFormat(language, { style: 'currency', currency: order.currency, currencyDisplay: 'code' }).format(order.amountCents / 100)}</dd></div>
+            <div className="flex flex-wrap justify-between gap-x-3"><dt>{text('套餐', 'Package')}</dt><dd>{packageName} · {order.points} {text('点', 'credits')}{order.proAccessDays > 0 && ` · Pro ${order.proAccessDays} ${text('天', 'days')}`}</dd></div>
+            <div className="flex flex-wrap justify-between gap-x-3"><dt>{creem ? text('套餐价格（税前）', 'Package price before tax') : text('应付金额', 'Amount due')}</dt><dd className="font-semibold tabular-nums">{new Intl.NumberFormat(language, { style: 'currency', currency: order.currency, currencyDisplay: 'code' }).format(order.amountCents / 100)}</dd></div>
             <div className="flex flex-wrap justify-between gap-x-3"><dt>{text('付款方式', 'Payment method')}</dt><dd>{provider}</dd></div>
             <div className="flex flex-wrap justify-between gap-x-3"><dt>{text('订单号', 'Order number')}</dt><dd className="break-all tabular-nums">{order.id}</dd></div>
             <div className="flex flex-wrap justify-between gap-x-3"><dt>{text('订单状态', 'Status')}</dt><dd role="status" className="font-semibold">{formatOrderStatus(order.status, language)}</dd></div>
@@ -103,23 +110,33 @@ export default function SecureCheckout({ id }: { id: string }) {
           {awaitingPayment && <>
             <section className="space-y-3 border-t border-[var(--color-border)] pt-4">
               <h2 className="ui-panel-title">{text('核对金额并付款', 'Review and pay')}</h2>
-              <p className="text-sm text-[var(--color-text-muted)]">{text(`请在${provider}核对实际收款方及金额。付款完成后，回到本页提交付款流水号。`, `Check the recipient and amount in ${provider}. After paying, return here with the transaction reference.`)}</p>
-              {channel?.kind === 'hosted' && <ActionLink variant="primary" href={channel.url} target="_blank" rel="noopener noreferrer">{text(`前往${provider}付款`, `Continue to ${provider}`)}</ActionLink>}
+              {channel && <p className="text-sm text-[var(--color-text-muted)]">{creem
+                ? text('Creem 将在新标签页处理付款并显示含税总额。请使用观隅账号的邮箱付款，完成后回到本页提交收据编号。', 'Creem opens in a new tab and shows the total including any applicable tax. Use your account email, then return here with your receipt number.')
+                : text(`请在${provider}核对实际收款方及金额。付款完成后，回到本页提交付款流水号。`, `Check the recipient and amount in ${provider}. After paying, return here with the transaction reference.`)}</p>}
+              {channel?.kind === 'hosted' && <ActionLink variant="primary" href={channel.url} target="_blank" rel="noopener noreferrer">{creem ? text('前往 Creem 付款', 'Pay with Creem') : text(`前往${provider}付款`, `Continue to ${provider}`)}</ActionLink>}
+              {creem && channel && <nav aria-label={text('购买政策', 'Purchase policies')} className="flex flex-wrap gap-3 text-sm">
+                <Link className="underline underline-offset-4" href="/terms">{text('服务条款与退款', 'Terms and refunds')}</Link>
+                <Link className="underline underline-offset-4" href="/privacy">{text('隐私政策', 'Privacy policy')}</Link>
+              </nav>}
               {channel?.kind === 'qr' && <Button variant="primary" onClick={() => { setShowQr(!showQr || qrFailed); setQrFailed(false); }} aria-expanded={showQr && !qrFailed}>{showQr && !qrFailed ? text('收起付款码', 'Hide payment code') : text(`显示${provider}付款码`, `Show ${provider} payment code`)}</Button>}
               {channel?.kind === 'qr' && showQr && !qrFailed &&
                 // eslint-disable-next-line @next/next/no-img-element
                 <img width={224} height={224} className="h-auto max-w-full" src={`${endpoint}/qr`} alt={text(`${provider}付款码`, `${provider} payment code`)} onError={() => setQrFailed(true)} />}
               {qrFailed && <p role="alert">{text('付款码未能加载，请重试。', 'The payment code could not be loaded. Try again.')}</p>}
-              {!channel && <p role="status">{text('此订单的付款入口暂不可用。已付款仍可提交流水号。', 'Payment is unavailable for this order. If you have already paid, you can submit your transaction reference.')}</p>}
+              {!channel && <p role="status">{legacyPayPal
+                ? text('PayPal 已停止接受新付款。已付款的订单仍可提交凭证，未付款可返回账户取消订单并选择其他方式。', 'PayPal payments have ended. Already paid? Submit your reference below. Otherwise, return to your account to cancel the order and choose another method.')
+                : text('此订单的付款入口暂不可用。已付款仍可提交凭证编号。', 'Payment is unavailable for this order. If you already paid, you can submit your payment reference.')}</p>}
             </section>
             <form onSubmit={submitPayment} className="space-y-3 border-t border-[var(--color-border)] pt-4">
-              <h2 className="ui-panel-title">{text('提交付款流水号', 'Submit payment reference')}</h2>
-              <label className="block"><span className="ui-field-label">{text('付款平台交易号', 'Provider transaction ID')}</span><Input required minLength={8} maxLength={64} pattern="[A-Za-z0-9\\-]{8,64}" autoComplete="off" value={reference} onChange={event => setReference(event.target.value)} /></label>
-              <p className="text-sm text-[var(--color-text-muted)]">{text('在付款平台的交易详情中查看。管理员核对收款后，点数和权益才会到账。', 'Find this ID in the provider’s transaction details. Credits and benefits are delivered after manual verification.')}</p>
+              <h2 className="ui-panel-title">{text('提交付款凭证', 'Submit payment reference')}</h2>
+              <label className="block"><span className="ui-field-label">{creem ? text('Creem 收据编号', 'Creem receipt number') : text('付款平台交易号', 'Provider transaction ID')}</span><Input required minLength={8} maxLength={64} pattern={creem ? '[A-Za-z0-9_\\-]{8,64}' : '[A-Za-z0-9\\-]{8,64}'} autoComplete="off" value={reference} onChange={event => setReference(event.target.value)} /></label>
+              <p className="text-sm text-[var(--color-text-muted)]">{creem
+                ? text('编号见 Creem 确认邮件或收据。管理员核对后发放点数和 Pro 权益。', 'Find the number in your Creem confirmation email or receipt. Credits and Pro access are delivered after review.')
+                : text('在付款平台的交易详情中查看。管理员核对收款后，点数和权益才会到账。', 'Find this ID in the provider’s transaction details. Credits and benefits are delivered after manual verification.')}</p>
               <Button type="submit" busy={submitting}>{submitting ? text('正在提交…', 'Submitting…') : text('提交核对', 'Submit for review')}</Button>
             </form>
           </>}
-          {order.status === 'PAYMENT_SUBMITTED' && <p className="text-sm text-[var(--color-text-muted)]">{text('流水号已提交。管理员核对收款后可在此查看到账状态。', 'Your reference was submitted. Check here for fulfillment after manual verification.')}</p>}
+          {order.status === 'PAYMENT_SUBMITTED' && <p className="text-sm text-[var(--color-text-muted)]">{text('付款凭证已提交。管理员核对收款后可在此查看到账状态。', 'Your reference was submitted. Check here for fulfillment after manual verification.')}</p>}
         </>}
         {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
         <div className="flex flex-wrap gap-2">

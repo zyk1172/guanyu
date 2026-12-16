@@ -134,7 +134,6 @@ export async function PATCH(request: NextRequest) {
       alipayQrImageUrl: String(body.alipayQrImageUrl || '').trim(),
       alipayPointsQrImageUrl: String(body.alipayPointsQrImageUrl || '/alipay-points.jpg').trim(),
       alipayByokQrImageUrl: String(body.alipayByokQrImageUrl || '/alipay-byok.jpg').trim(),
-      paypalQrImageUrl: String(body.paypalQrImageUrl || '/paypal-qr.jpg').trim(),
       alipayQrNote: String(body.alipayQrNote || '').trim() || '基础点数包到账 30 点；专业点数包到账 80 点，付款确认后立即开始 30 天 Pro 专业权益。付款备注请填写账号邮箱、昵称或转账时间。',
     };
     if (String(body.adminTavilyApiKey || '').trim()) update.adminTavilyApiKeyEncrypted = encryptSecret(String(body.adminTavilyApiKey).trim());

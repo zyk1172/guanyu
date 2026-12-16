@@ -1,18 +1,19 @@
 import type { PurchaseOrder } from '@/lib/generated/prisma/client';
-import { getPaymentUrl, getProduct, type PaymentMethod, type ProductId } from './product-catalog';
+import { getPaymentUrl, getProduct, type CheckoutPaymentMethod, type ProductId } from './product-catalog';
 
 export const CHECKOUT_PENDING = 'CHECKOUT_PENDING';
 export const CHECKOUT_HEADERS = { 'Cache-Control': 'private, no-store' };
 
-const qrPaths = { alipay_qr: '/alipay-qr.jpg', paypal_qr: '/paypal-qr.jpg' };
-
-export function checkoutChannel(productId: ProductId, method: PaymentMethod, setting: Record<string, unknown>) {
+export function checkoutChannel(productId: ProductId, method: CheckoutPaymentMethod, setting: Record<string, unknown>) {
   const configuredLink = getPaymentUrl(productId, method, setting);
   if (configuredLink) {
     try {
       const url = new URL(configuredLink);
-      const trustedTarget = method === 'paypal_qr'
-        ? (['www.paypal.com', 'paypal.com'].includes(url.hostname) && /^\/ncp\/payment\/[\w-]+\/?$/.test(url.pathname))
+      const creemPath = process.env.CREEM_TEST_MODE === 'true'
+        ? /^\/test\/payment\/prod_[A-Za-z0-9]+\/?$/
+        : /^\/payment\/prod_[A-Za-z0-9]+\/?$/;
+      const trustedTarget = method === 'creem'
+        ? (['creem.io', 'www.creem.io'].includes(url.hostname) && creemPath.test(url.pathname))
         : url.hostname === 'qr.alipay.com' && /^\/[a-z\d]+\/?$/i.test(url.pathname);
       if (trustedTarget && url.protocol === 'https:' && !url.username && !url.password && !url.port && !url.hash && !url.search) {
         return { kind: 'hosted' as const, url: url.href };
@@ -20,9 +21,8 @@ export function checkoutChannel(productId: ProductId, method: PaymentMethod, set
     } catch { /* Invalid checkout configuration is unavailable. */ }
     return null;
   }
-  const configuredImage = method === 'alipay_qr' ? setting.alipayQrImageUrl : setting.paypalQrImageUrl;
-  return !configuredImage || configuredImage === qrPaths[method]
-    ? { kind: 'qr' as const, file: qrPaths[method].slice(1) }
+  return method === 'alipay_qr' && (!setting.alipayQrImageUrl || setting.alipayQrImageUrl === '/alipay-qr.jpg')
+    ? { kind: 'qr' as const, file: 'alipay-qr.jpg' }
     : null;
 }
 
@@ -35,9 +35,14 @@ export type CheckoutOrder = Pick<PurchaseOrder, keyof typeof checkoutOrderSelect
 
 export function orderCheckoutChannel(order: CheckoutOrder & { productId: string }, setting: Record<string, unknown>) {
   if (order.status !== CHECKOUT_PENDING || (order.productId !== 'STARTER' && order.productId !== 'PRO')
-    || (order.paymentMethod !== 'alipay_qr' && order.paymentMethod !== 'paypal_qr')) return null;
+    || (order.paymentMethod !== 'alipay_qr' && order.paymentMethod !== 'creem')) return null;
   const channel = checkoutChannel(order.productId, order.paymentMethod, setting);
   const product = getProduct(order.productId, order.paymentMethod);
   if (channel?.kind === 'hosted' && (product.amountCents !== order.amountCents || product.currency !== order.currency)) return null;
+  if (channel?.kind === 'hosted' && order.paymentMethod === 'creem') {
+    const url = new URL(channel.url);
+    url.searchParams.set('metadata[guanyu_order_id]', order.id);
+    return { kind: channel.kind, url: url.href };
+  }
   return channel;
 }

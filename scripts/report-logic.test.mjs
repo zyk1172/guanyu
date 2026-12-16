@@ -8,7 +8,7 @@ import { AUDIENCE_THEME_OPTIONS, getAudienceThemeConfig, normalizeAudienceTheme 
 import { buildTavilySearchRequest, normalizeTavilySearchResponse } from '../lib/tavily-core.mjs';
 import { buildSerperSearchRequest, normalizeSerperSearchResponse } from '../lib/serper-core.mjs';
 import { getUiText, normalizeUiLanguage, UI_LANGUAGE_OPTIONS } from '../lib/ui-language-core.mjs';
-import { getPaymentMethodLabel, isSupportedPaymentMethod } from '../lib/payment-core.mjs';
+import { getPaymentMethodLabel, isSupportedPaymentMethod, normalizePaymentReference } from '../lib/payment-core.mjs';
 import { buildPendingPaymentLines } from '../lib/payment-notification-core.mjs';
 import { buildReportLanguageSystemGuard, hasUnexpectedChineseReportProse } from '../lib/report-language-core.mjs';
 import { getPaymentPackageDefinition } from '../lib/payment-package-core.mjs';
@@ -314,15 +314,25 @@ test('brand naming localizes outside Chinese while preserving the traditional Ch
   assert.equal(getBrandIdentity('it-IT').name, 'Angolo Notizie');
 });
 
-test('payment methods accept only the supported manual QR channels', () => {
+test('manual payment labels cover Creem, Alipay and historical PayPal', () => {
   assert.equal(isSupportedPaymentMethod('alipay_qr'), true);
+  assert.equal(isSupportedPaymentMethod('creem'), true);
   assert.equal(isSupportedPaymentMethod('paypal_qr'), true);
   assert.equal(isSupportedPaymentMethod('bank_transfer'), false);
   assert.equal(getPaymentMethodLabel('paypal_qr', 'zh-CN'), 'PayPal 收款码');
   assert.equal(getPaymentMethodLabel('alipay_qr', 'en-US'), 'Alipay QR code');
+  assert.equal(getPaymentMethodLabel('creem', 'en-US'), 'Creem');
 });
 
-test('pending payment notifications identify both manual payment channels', () => {
+test('Creem receipt references preserve provider IDs and case', () => {
+  assert.equal(normalizePaymentReference('creem', ' ord_AbCd1234 '), 'ord_AbCd1234');
+  assert.equal(normalizePaymentReference('creem', 'R4H29-0012'), 'R4H29-0012');
+  assert.equal(normalizePaymentReference('creem', 'https://creem.io'), null);
+  assert.equal(normalizePaymentReference('paypal_qr', '6f3a97de-3c2a'), '6F3A97DE-3C2A');
+  assert.equal(normalizePaymentReference('alipay_qr', 'ord_AbCd1234'), null);
+});
+
+test('pending payment notifications identify manual payment channels', () => {
   const alipayLines = buildPendingPaymentLines({
     orderId: 'order_alipay',
     packageName: '30 点套餐',
@@ -345,6 +355,15 @@ test('pending payment notifications identify both manual payment channels', () =
   assert.equal(paypalLines.includes('付款方式：PayPal 收款码'), true);
   assert.equal(paypalLines.includes('付款备注：PayPal transfer 10:30'), true);
   assert.equal(paypalLines.includes('金额：$30.00 USD'), true);
+  assert.ok(buildPendingPaymentLines({
+    orderId: 'order_creem',
+    packageName: '专业点数包',
+    amountCents: 899,
+    currency: 'USD',
+    points: 80,
+    paymentMethod: 'creem',
+    paymentNote: 'ord_AbCd1234',
+  }).includes('付款方式：Creem'));
 });
 
 test('English report guard rejects Chinese prose while allowing fixed enum values', () => {
@@ -435,7 +454,7 @@ test('payment catalogue fixes server-side Starter and Pro prices and benefits', 
     points: 30,
     proAccessDays: 0,
   });
-  assert.deepEqual(getPaymentPackageDefinition('STARTER', 'paypal_qr'), {
+  assert.deepEqual(getPaymentPackageDefinition('STARTER', 'creem'), {
     productId: 'STARTER',
     packageType: 'starter_credits',
     packageName: '基础点数包',
@@ -444,7 +463,7 @@ test('payment catalogue fixes server-side Starter and Pro prices and benefits', 
     points: 30,
     proAccessDays: 0,
   });
-  assert.deepEqual(getPaymentPackageDefinition('PRO', 'paypal_qr'), {
+  assert.deepEqual(getPaymentPackageDefinition('PRO', 'creem'), {
     productId: 'PRO',
     packageType: 'pro_credits',
     packageName: '专业点数包',
