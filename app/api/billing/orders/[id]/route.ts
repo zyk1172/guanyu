@@ -4,29 +4,33 @@ import { getCurrentUser } from '@/lib/auth';
 import { getOrCreateAppSetting } from '@/lib/billing';
 import { CHECKOUT_HEADERS, CHECKOUT_PENDING, checkoutOrderSelect, orderCheckoutChannel } from '@/lib/checkout';
 import { notifyAdminsPendingOrder, notifyUserPendingOrder } from '@/lib/email';
+import { normalizePaymentReference } from '@/lib/payment-core.mjs';
 import { prisma } from '@/lib/prisma';
 import { sameOriginResponse } from '@/lib/request-security';
 
 type Context = { params: Promise<{ id: string }> };
 const orderAction = z.discriminatedUnion('action', [
   z.object({ action: z.literal('cancel') }).strict(),
-  z.object({ action: z.literal('submitPayment'), reference: z.string().trim().regex(/^[a-z\d-]{8,64}$/i).toUpperCase() }).strict(),
+  z.object({ action: z.literal('submitPayment'), reference: z.string().trim().min(8).max(64) }).strict(),
 ]);
 
 export async function GET(request: NextRequest, { params }: Context) {
   const user = await getCurrentUser(request);
   if (!user) return NextResponse.json({ error: '请先登录。' }, { status: 401, headers: CHECKOUT_HEADERS });
   const { id } = await params;
-  const row = id.length <= 100 && await prisma.purchaseOrder.findFirst({
+  const order = id.length <= 100 && await prisma.purchaseOrder.findFirst({
     where: { id, userId: user.id }, select: { ...checkoutOrderSelect, productId: true },
   });
-  if (!row) return NextResponse.json({ error: '订单不存在。' }, { status: 404, headers: CHECKOUT_HEADERS });
-  const { productId, ...order } = row;
-  const channel = order.status === CHECKOUT_PENDING ? orderCheckoutChannel({ ...order, productId }, await getOrCreateAppSetting()) : null;
-  return NextResponse.json({
-    order,
-    channel: channel?.kind === 'hosted' ? channel : channel?.kind === 'qr' ? { kind: 'qr' } : null,
-  }, { headers: CHECKOUT_HEADERS });
+  if (!order) return NextResponse.json({ error: '订单不存在。' }, { status: 404, headers: CHECKOUT_HEADERS });
+  const channel = order.status === CHECKOUT_PENDING ? orderCheckoutChannel(order, await getOrCreateAppSetting()) : null;
+  const clientChannel = channel?.kind === 'qr' ? { kind: 'qr' } : channel;
+  if (channel?.kind === 'hosted' && order.paymentMethod === 'creem') {
+    return NextResponse.json({
+      order,
+      channel: { kind: 'hosted', url: `/api/billing/orders/${encodeURIComponent(id)}/creem` },
+    }, { headers: CHECKOUT_HEADERS });
+  }
+  return NextResponse.json({ order, channel: clientChannel }, { headers: CHECKOUT_HEADERS });
 }
 
 export async function PATCH(request: NextRequest, { params }: Context) {
@@ -35,7 +39,7 @@ export async function PATCH(request: NextRequest, { params }: Context) {
   const user = await getCurrentUser(request);
   if (!user) return NextResponse.json({ error: '请先登录。' }, { status: 401, headers: CHECKOUT_HEADERS });
   const body = orderAction.safeParse(await request.json().catch(() => null));
-  if (!body.success) return NextResponse.json({ error: '请填写有效的付款流水号，使用 8–64 位字母、数字或连字符。' }, { status: 400, headers: CHECKOUT_HEADERS });
+  if (!body.success) return NextResponse.json({ error: '请填写付款凭证编号（8–64 位）。' }, { status: 400, headers: CHECKOUT_HEADERS });
   const { id } = await params;
   if (id.length > 100) return NextResponse.json({ error: '订单不存在。' }, { status: 404, headers: CHECKOUT_HEADERS });
   const action = body.data;
@@ -51,13 +55,15 @@ export async function PATCH(request: NextRequest, { params }: Context) {
         await tx.purchaseOrder.update({ where: { id }, data: { status: 'CANCELLED' } });
         return { status: 200, orderStatus: 'CANCELLED' };
       }
-      if (order.status === 'PAYMENT_SUBMITTED' && order.providerTransactionId === action.reference) {
+      const reference = normalizePaymentReference(order.paymentMethod, action.reference);
+      if (!reference) return { status: 400, error: '付款凭证编号格式无效，请核对付款记录。' };
+      if (order.status === 'PAYMENT_SUBMITTED' && order.providerTransactionId === reference) {
         return { status: 200, orderStatus: order.status };
       }
       if (order.status !== CHECKOUT_PENDING) return { status: 409, error: '订单状态已经变化，请刷新收银台。' };
       const submitted = await tx.purchaseOrder.update({
         where: { id },
-        data: { status: 'PAYMENT_SUBMITTED', paymentNote: action.reference, providerTransactionId: action.reference },
+        data: { status: 'PAYMENT_SUBMITTED', paymentNote: reference, providerTransactionId: reference },
       });
       return { status: 200, orderStatus: submitted.status, submitted };
     });

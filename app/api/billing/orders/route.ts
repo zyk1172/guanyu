@@ -5,12 +5,12 @@ import { getOrCreateAppSetting } from '@/lib/billing';
 import { CHECKOUT_HEADERS, CHECKOUT_PENDING, checkoutChannel, checkoutOrderSelect } from '@/lib/checkout';
 import { ensureRuntimeSchema } from '@/lib/db-bootstrap';
 import { prisma } from '@/lib/prisma';
-import { getProduct } from '@/lib/product-catalog';
+import { CHECKOUT_PAYMENT_METHODS, getProduct } from '@/lib/product-catalog';
 import { sameOriginResponse } from '@/lib/request-security';
 
 const inputSchema = z.object({
   productId: z.enum(['STARTER', 'PRO']),
-  paymentMethod: z.enum(['alipay_qr', 'paypal_qr']),
+  paymentMethod: z.enum(CHECKOUT_PAYMENT_METHODS),
   clientRequestId: z.string().uuid(),
 }).strict();
 
@@ -79,7 +79,7 @@ export async function POST(request: NextRequest) {
           status: CHECKOUT_PENDING,
           userId: user.id,
           paymentMethod,
-          paymentProvider: paymentMethod === 'paypal_qr' ? 'paypal' : 'alipay',
+          paymentProvider: paymentMethod === 'creem' ? 'creem' : 'alipay',
           clientRequestId,
         },
         select: { id: true },

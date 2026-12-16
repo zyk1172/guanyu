@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { activatePendingPro, centsToDisplayPoints, effectiveCreditCents, getOrCreateAppSetting, hasActivePro } from '@/lib/billing';
 import { checkoutChannel, checkoutOrderSelect } from '@/lib/checkout';
-import { getProduct } from '@/lib/product-catalog';
+import { getProduct, type CheckoutPaymentMethod } from '@/lib/product-catalog';
 import { ensureRuntimeSchema } from '@/lib/db-bootstrap';
 import { prisma } from '@/lib/prisma';
 
@@ -24,7 +24,10 @@ export async function GET(request: Request) {
     account = await prisma.user.findUnique({ where: { id: user.id }, select: { creditBalance: true, creditBalanceCents: true, creditBalanceAmount: true, planType: true, signupBonusGrantedAt: true, proAccessActivatedAt: true, proAccessExpiresAt: true, pendingProAccessDays: true, pendingProAccessExpiresAt: true } });
     if (!account) return NextResponse.json({ error: '账号不存在，请重新登录。' }, { status: 401 });
   }
-  const starter = getProduct('STARTER', 'alipay_qr'); const pro = getProduct('PRO', 'alipay_qr'); const paypalStarter = getProduct('STARTER', 'paypal_qr'); const paypalPro = getProduct('PRO', 'paypal_qr');
+  const packagesFor = (method: CheckoutPaymentMethod) => (['STARTER', 'PRO'] as const).map(productId => ({
+    ...getProduct(productId, method),
+    available: Boolean(checkoutChannel(productId, method, appSetting)),
+  }));
   return NextResponse.json({
     creditBalance: centsToDisplayPoints(effectiveCreditCents(account)),
     creditDisplay: String(centsToDisplayPoints(effectiveCreditCents(account))).replace(/\.0$/, ''),
@@ -34,8 +37,8 @@ export async function GET(request: Request) {
     customApiConfigured: Boolean(settings?.llmApiKeyEncrypted),
     customSearchConfigured: Boolean(settings?.tavilyApiKeyEncrypted || settings?.serperApiKeyEncrypted),
     packages: {
-      alipay: [starter, pro].map((item) => ({ ...item, available: Boolean(checkoutChannel(item.productId, 'alipay_qr', appSetting)) })),
-      paypal: [paypalStarter, paypalPro].map((item) => ({ ...item, available: Boolean(checkoutChannel(item.productId, 'paypal_qr', appSetting)) })),
+      alipay: packagesFor('alipay_qr'),
+      creem: packagesFor('creem'),
     },
     recentOrders: orders,
     recentTransactions: transactions,

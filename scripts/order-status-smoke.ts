@@ -5,13 +5,16 @@ import { prisma } from '../lib/prisma';
 import { fulfillOrder } from '../lib/billing';
 import { GET, POST } from '../app/api/billing/orders/route';
 import { GET as readOrder, PATCH } from '../app/api/billing/orders/[id]/route';
+import { GET as redirectToCreem } from '../app/api/billing/orders/[id]/creem/route';
 import { GET as readQr } from '../app/api/billing/orders/[id]/qr/route';
-import { checkoutChannel } from '../lib/checkout';
+import { checkoutChannel, orderCheckoutChannel } from '../lib/checkout';
 
 async function main() {
   const suffix = crypto.randomUUID();
   const owner = await prisma.user.create({ data: { email: `order-owner-${suffix}@example.com`, password: 'unused-smoke-fixture' } });
   const other = await prisma.user.create({ data: { email: `order-other-${suffix}@example.com`, password: 'unused-smoke-fixture' } });
+  const originalCreemUrl = process.env.CREEM_PRO_CREDITS_URL;
+  const originalCreemMode = process.env.CREEM_TEST_MODE;
   try {
     const earlier = new Date(Date.now() - 120_000);
     const token = await encode({ secret: process.env.NEXTAUTH_SECRET!, token: { id: owner.id, sessionVersion: owner.sessionVersion } });
@@ -38,9 +41,24 @@ async function main() {
     const ledger = await prisma.pointTransaction.findMany({ where: { orderId: raceOrder.id } });
     if (final.status === 'CANCELLED') assert.equal(ledger.length, 0);
     else { assert.equal(final.status, 'FULFILLED'); assert.equal(ledger.length, 1); assert.equal(ledger[0].deltaCents, 300); assert.equal((await cancel(raceOrder.id)).status, 409); }
-    assert.equal(checkoutChannel('PRO', 'paypal_qr', { paypalProCreditsUrl: 'https://www.paypal.com/ncp/payment/TEST123' })?.kind, 'hosted');
-    assert.equal(checkoutChannel('PRO', 'paypal_qr', { paypalProCreditsUrl: 'https://www.paypal.com.example/ncp/payment/TEST123' }), null);
-    assert.equal(checkoutChannel('PRO', 'paypal_qr', { paypalProCreditsUrl: 'https://www.paypal.com/redirect?to=https://example.com' }), null);
+    const creemProductUrl = 'https://www.creem.io/payment/prod_FixturePro123';
+    process.env.CREEM_TEST_MODE = 'false';
+    for (const url of [
+      '',
+      'https://www.creem.io.example/payment/prod_FixturePro123',
+      'https://www.creem.io/redirect?to=https://example.com',
+      'https://www.creem.io/payment/prod_FixturePro123?discount_code=OTHER',
+      'https://www.creem.io/test/payment/prod_FixturePro123',
+    ]) {
+      process.env.CREEM_PRO_CREDITS_URL = url;
+      assert.equal(checkoutChannel('PRO', 'creem', {}), null);
+    }
+    process.env.CREEM_TEST_MODE = 'true';
+    assert.equal(checkoutChannel('PRO', 'creem', {})?.kind, 'hosted');
+    process.env.CREEM_PRO_CREDITS_URL = creemProductUrl;
+    assert.equal(checkoutChannel('PRO', 'creem', {}), null);
+    process.env.CREEM_TEST_MODE = 'false';
+    assert.deepEqual(checkoutChannel('PRO', 'creem', {}), { kind: 'hosted', url: creemProductUrl });
 
     const input = { productId: 'PRO', paymentMethod: 'alipay_qr', clientRequestId: crypto.randomUUID() };
     const create = (body: unknown = input) => POST(new NextRequest('http://localhost/api/billing/orders', {
@@ -69,8 +87,71 @@ async function main() {
     assert.equal((await readQr(request(`${endpoint}/qr`), context)).headers.get('content-type'), 'image/jpeg');
     assert.equal((await cancel(id)).status, 200);
     assert.equal((await readQr(request(`${endpoint}/qr`), context)).status, 404);
-    console.log('Order smoke passed: ownership, safe DTO, pending-only cancellation, idempotency, unchanged ledger, and concurrent fulfillment.');
+    assert.equal((await create({ ...input, paymentMethod: 'paypal_qr' })).status, 400);
+
+    const creemOrder = await create({ ...input, paymentMethod: 'creem', clientRequestId: crypto.randomUUID() });
+    assert.equal(creemOrder.status, 200);
+    const { id: creemId } = await creemOrder.json();
+    const creemContext = { params: Promise.resolve({ id: creemId }) };
+    const creemCheckout = await (await readOrder(request(`/api/billing/orders/${creemId}`), creemContext)).json();
+    assert.equal(creemCheckout.order.amountCents, 899);
+    assert.equal(creemCheckout.order.currency, 'USD');
+    assert.equal(creemCheckout.order.paymentMethod, 'creem');
+    const creemEndpoint = `/api/billing/orders/${creemId}/creem`;
+    assert.deepEqual(creemCheckout.channel, { kind: 'hosted', url: creemEndpoint });
+    assert.equal((await redirectToCreem(new NextRequest(`http://localhost${creemEndpoint}`), creemContext)).status, 401);
+    assert.equal((await redirectToCreem(new NextRequest(`http://localhost${creemEndpoint}`, { headers: foreignRequest.headers }), creemContext)).status, 404);
+    const originalFetch = globalThis.fetch;
+    const sessionPath = '/checkout/prod_FixturePro123/ch_Example123';
+    const setCreemRedirect = (location: string) => {
+      globalThis.fetch = async (input, init) => {
+        const hostedUrl = new URL(String(input));
+        assert.equal(hostedUrl.origin + hostedUrl.pathname, creemProductUrl);
+        assert.deepEqual([...hostedUrl.searchParams], [['metadata[guanyu_order_id]', creemId]]);
+        assert.equal(init?.redirect, 'manual');
+        assert.equal(init?.cache, 'no-store');
+        return new Response(null, { status: 307, headers: { Location: location } });
+      };
+    };
+    try {
+      for (const location of [sessionPath, `https://creem.io${sessionPath}?theme=dark`]) {
+        setCreemRedirect(location);
+        const response = await redirectToCreem(request(creemEndpoint), creemContext);
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get('location'), `https://www.creem.io${sessionPath}${location.includes('?') ? '?theme=dark' : ''}`);
+        assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      }
+      for (const location of [
+        `https://creem.io.example${sessionPath}`,
+        `http://www.creem.io${sessionPath}`,
+        `/test${sessionPath}`,
+        '/checkout/prod_Other/ch_Example123',
+        '/payment/prod_FixturePro123',
+      ]) {
+        setCreemRedirect(location);
+        const response = await redirectToCreem(request(creemEndpoint), creemContext);
+        assert.equal(response.status, 502);
+        assert.equal(response.headers.get('location'), null);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assert.equal((await readQr(request(`/api/billing/orders/${creemId}/qr`), creemContext)).status, 404);
+    assert.equal(orderCheckoutChannel({ ...creemCheckout.order, productId: 'PRO', amountCents: 1 }, {}), null);
+
+    const legacy = await prisma.purchaseOrder.create({
+      data: { userId: owner.id, status: 'CHECKOUT_PENDING', paymentMethod: 'paypal_qr', createdAt: earlier },
+    });
+    const legacyCheckout = await readOrder(request(`/api/billing/orders/${legacy.id}`), { params: Promise.resolve({ id: legacy.id }) });
+    const legacyBody = await legacyCheckout.json();
+    assert.equal(legacyBody.order.paymentMethod, 'paypal_qr');
+    assert.equal(legacyBody.channel, null);
+    console.log('Order smoke passed: ownership, safe DTO, cancellation, idempotency, Creem links, historic PayPal, and concurrent fulfillment.');
   } finally {
+    if (originalCreemUrl === undefined) delete process.env.CREEM_PRO_CREDITS_URL;
+    else process.env.CREEM_PRO_CREDITS_URL = originalCreemUrl;
+    if (originalCreemMode === undefined) delete process.env.CREEM_TEST_MODE;
+    else process.env.CREEM_TEST_MODE = originalCreemMode;
     await prisma.user.deleteMany({ where: { id: { in: [owner.id, other.id] } } });
     await prisma.$disconnect();
   }

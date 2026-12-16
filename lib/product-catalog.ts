@@ -1,5 +1,7 @@
 export type ProductId = 'STARTER' | 'PRO';
-export type PaymentMethod = 'alipay_qr' | 'paypal_qr';
+export const CHECKOUT_PAYMENT_METHODS = ['alipay_qr', 'creem'] as const;
+export type CheckoutPaymentMethod = (typeof CHECKOUT_PAYMENT_METHODS)[number];
+export type PaymentMethod = CheckoutPaymentMethod | 'paypal_qr';
 
 export type ProductDefinition = {
   id: ProductId;
@@ -34,7 +36,7 @@ export function getProduct(productId: unknown, paymentMethod: PaymentMethod = 'a
   const id = String(productId || '').toUpperCase() as ProductId;
   const product = PRODUCT_CATALOG[id];
   if (!product) throw new Error('无效的套餐。');
-  const currency = paymentMethod === 'paypal_qr' ? 'USD' as const : 'CNY' as const;
+  const currency = paymentMethod === 'alipay_qr' ? 'CNY' as const : 'USD' as const;
   const amount = product.prices[currency];
   return {
     productId: product.id,
@@ -48,12 +50,11 @@ export function getProduct(productId: unknown, paymentMethod: PaymentMethod = 'a
   };
 }
 
-export function getPaymentUrl(productId: ProductId, method: PaymentMethod, setting?: Record<string, unknown>) {
-  const fromSetting = method === 'paypal_qr'
-    ? productId === 'PRO' ? setting?.paypalProCreditsUrl : setting?.paypalStarterCreditsUrl
-    : productId === 'PRO' ? setting?.alipayProCreditsUrl : setting?.alipayStarterCreditsUrl;
-  const fromEnvironment = method === 'paypal_qr'
-    ? productId === 'PRO' ? process.env.PAYPAL_PRO_CREDITS_URL : process.env.PAYPAL_STARTER_CREDITS_URL
-    : productId === 'PRO' ? process.env.ALIPAY_PRO_CREDITS_URL : process.env.ALIPAY_STARTER_CREDITS_URL;
+export function getPaymentUrl(productId: ProductId, method: CheckoutPaymentMethod, setting?: Record<string, unknown>) {
+  if (method === 'creem') {
+    return (productId === 'PRO' ? process.env.CREEM_PRO_CREDITS_URL : process.env.CREEM_STARTER_CREDITS_URL)?.trim() || '';
+  }
+  const fromSetting = productId === 'PRO' ? setting?.alipayProCreditsUrl : setting?.alipayStarterCreditsUrl;
+  const fromEnvironment = productId === 'PRO' ? process.env.ALIPAY_PRO_CREDITS_URL : process.env.ALIPAY_STARTER_CREDITS_URL;
   return String(fromSetting || fromEnvironment || '').trim();
 }

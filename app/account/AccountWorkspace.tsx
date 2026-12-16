@@ -13,6 +13,8 @@ import OrderHistory from '@/components/OrderHistory';
 import { PlatformModelSelector } from '@/components/PlatformModelSelector';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
 import { formatOrderStatus, formatPlanType } from '@/lib/account-display';
+import { getPaymentMethodLabel } from '@/lib/payment-core.mjs';
+import type { CheckoutPaymentMethod } from '@/lib/product-catalog';
 import {
   THINKING_DEPTH_OPTIONS,
   normalizeReportLanguage,
@@ -197,8 +199,8 @@ export default function AccountWorkspace({ account, isSuperAdmin, view = 'accoun
   const [rssCustomName, setRssCustomName] = useState('');
   const [rssCustomUrl, setRssCustomUrl] = useState('');
   const [selectedPackageType, setSelectedPackageType] = useState<'STARTER' | 'PRO'>('STARTER');
-  const [paymentMethod, setPaymentMethod] = useState<'alipay_qr' | 'paypal_qr'>('alipay_qr');
-  const packageList = paymentMethod === 'paypal_qr' ? billing?.packages?.paypal : billing?.packages?.alipay;
+  const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>('alipay_qr');
+  const packageList = paymentMethod === 'creem' ? billing?.packages?.creem : billing?.packages?.alipay;
   const pointsPackage = packageList?.find((item: any) => item.productId === 'STARTER');
   const advancedPackage = packageList?.find((item: any) => item.productId === 'PRO');
   const selectedPaymentPackage = selectedPackageType === 'PRO' ? advancedPackage : pointsPackage;
@@ -1127,17 +1129,17 @@ export default function AccountWorkspace({ account, isSuperAdmin, view = 'accoun
                    >
                       {t('account.alipay')}
                     </Button>
-                    <Button variant="choice" aria-pressed={paymentMethod === 'paypal_qr'}
+                    <Button variant="choice" aria-pressed={paymentMethod === 'creem'}
                       type="button"
-                      onClick={() => setPaymentMethod('paypal_qr')}
+                      onClick={() => setPaymentMethod('creem')}
                    >
-                      {t('account.paypal')}
+                      {t('account.creem')}
                     </Button>
                   </div>
                 </div>
                 <div className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2.5">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-xxs font-bold text-[var(--color-text-muted)]">{t('account.paymentAmount')}</span>
+                    <span className="text-xxs font-bold text-[var(--color-text-muted)]">{paymentMethod === 'creem' ? t('account.priceBeforeTax') : t('account.paymentAmount')}</span>
                     <span className="text-sm font-bold text-[var(--color-primary)]">{selectedPaymentPackage ? `${selectedPaymentPackage.currency === 'USD' ? '$' : '¥'}${(selectedPaymentPackage.amountCents / 100).toFixed(2)}` : '-'}</span>
                   </div>
                   <p className="mt-1 text-xxs leading-relaxed text-[var(--color-text-muted)]">{language.startsWith('zh') ? '请在收银台复核应付金额与所选付款方式。' : 'Review the amount and payment method in checkout.'}</p>
@@ -1178,11 +1180,13 @@ export default function AccountWorkspace({ account, isSuperAdmin, view = 'accoun
                       <div className="font-bold text-[var(--color-text)]">{order.user?.email || order.userId}</div>
                       <div className="mt-2 grid gap-1 rounded-lg bg-[var(--color-surface-muted)] p-2 text-xxs">
                         <div><span className="font-bold text-[var(--color-text-muted)]">订单类型：</span>{order.packageName}</div>
-                        <div><span className="font-bold text-[var(--color-text-muted)]">金额：</span>{formatOrderAmount(order.amountCents, order.currency)}</div>
-                        <div><span className="font-bold text-[var(--color-text-muted)]">付款方式：</span>{order.paymentMethod === 'paypal_qr' ? 'PayPal 收款码' : '支付宝收款码'}</div>
+                        <div><span className="font-bold text-[var(--color-text-muted)]">{order.paymentMethod === 'creem' ? '税前金额：' : '金额：'}</span>{formatOrderAmount(order.amountCents, order.currency)}</div>
+                        <div><span className="font-bold text-[var(--color-text-muted)]">付款方式：</span>{getPaymentMethodLabel(order.paymentMethod, language)}</div>
                         <div><span className="font-bold text-[var(--color-text-muted)]">付款备注：</span><span className="font-bold text-[var(--color-warning)]">{order.paymentNote || '无付款备注'}</span></div>
                         <div><span className="font-bold text-[var(--color-text-muted)]">创建时间：</span>{new Date(order.createdAt).toLocaleString(language)}</div>
+                        {order.paymentMethod === 'creem' && <div className="break-all"><span className="font-bold text-[var(--color-text-muted)]">观隅订单号：</span>{order.id}</div>}
                       </div>
+                      {order.paymentMethod === 'creem' && <p className="mt-2 text-sm text-[var(--color-text-muted)]">请在 Creem 对照收据、买家邮箱、套餐、税前小计及订单元数据中的观隅订单号。</p>}
                       <div className="mt-2 flex flex-wrap gap-2">
                         <Button variant="primary"
                           type="button"
