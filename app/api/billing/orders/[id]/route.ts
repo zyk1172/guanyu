@@ -23,10 +23,14 @@ export async function GET(request: NextRequest, { params }: Context) {
   });
   if (!order) return NextResponse.json({ error: '订单不存在。' }, { status: 404, headers: CHECKOUT_HEADERS });
   const channel = order.status === CHECKOUT_PENDING ? orderCheckoutChannel(order, await getOrCreateAppSetting()) : null;
-  return NextResponse.json({
-    order,
-    channel: channel?.kind === 'hosted' ? channel : channel?.kind === 'qr' ? { kind: 'qr' } : null,
-  }, { headers: CHECKOUT_HEADERS });
+  const clientChannel = channel?.kind === 'qr' ? { kind: 'qr' } : channel;
+  if (channel?.kind === 'hosted' && order.paymentMethod === 'creem') {
+    return NextResponse.json({
+      order,
+      channel: { kind: 'hosted', url: `/api/billing/orders/${encodeURIComponent(id)}/creem` },
+    }, { headers: CHECKOUT_HEADERS });
+  }
+  return NextResponse.json({ order, channel: clientChannel }, { headers: CHECKOUT_HEADERS });
 }
 
 export async function PATCH(request: NextRequest, { params }: Context) {

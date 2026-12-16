@@ -5,6 +5,7 @@ import { prisma } from '../lib/prisma';
 import { fulfillOrder } from '../lib/billing';
 import { GET, POST } from '../app/api/billing/orders/route';
 import { GET as readOrder, PATCH } from '../app/api/billing/orders/[id]/route';
+import { GET as redirectToCreem } from '../app/api/billing/orders/[id]/creem/route';
 import { GET as readQr } from '../app/api/billing/orders/[id]/qr/route';
 import { checkoutChannel, orderCheckoutChannel } from '../lib/checkout';
 
@@ -96,10 +97,45 @@ async function main() {
     assert.equal(creemCheckout.order.amountCents, 899);
     assert.equal(creemCheckout.order.currency, 'USD');
     assert.equal(creemCheckout.order.paymentMethod, 'creem');
-    assert.equal(creemCheckout.channel.kind, 'hosted');
-    const hostedUrl = new URL(creemCheckout.channel.url);
-    assert.equal(hostedUrl.origin + hostedUrl.pathname, creemProductUrl);
-    assert.deepEqual([...hostedUrl.searchParams], [['metadata[guanyu_order_id]', creemId]]);
+    const creemEndpoint = `/api/billing/orders/${creemId}/creem`;
+    assert.deepEqual(creemCheckout.channel, { kind: 'hosted', url: creemEndpoint });
+    assert.equal((await redirectToCreem(new NextRequest(`http://localhost${creemEndpoint}`), creemContext)).status, 401);
+    assert.equal((await redirectToCreem(new NextRequest(`http://localhost${creemEndpoint}`, { headers: foreignRequest.headers }), creemContext)).status, 404);
+    const originalFetch = globalThis.fetch;
+    const sessionPath = '/checkout/prod_FixturePro123/ch_Example123';
+    const setCreemRedirect = (location: string) => {
+      globalThis.fetch = async (input, init) => {
+        const hostedUrl = new URL(String(input));
+        assert.equal(hostedUrl.origin + hostedUrl.pathname, creemProductUrl);
+        assert.deepEqual([...hostedUrl.searchParams], [['metadata[guanyu_order_id]', creemId]]);
+        assert.equal(init?.redirect, 'manual');
+        assert.equal(init?.cache, 'no-store');
+        return new Response(null, { status: 307, headers: { Location: location } });
+      };
+    };
+    try {
+      for (const location of [sessionPath, `https://creem.io${sessionPath}?theme=dark`]) {
+        setCreemRedirect(location);
+        const response = await redirectToCreem(request(creemEndpoint), creemContext);
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get('location'), `https://www.creem.io${sessionPath}${location.includes('?') ? '?theme=dark' : ''}`);
+        assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      }
+      for (const location of [
+        `https://creem.io.example${sessionPath}`,
+        `http://www.creem.io${sessionPath}`,
+        `/test${sessionPath}`,
+        '/checkout/prod_Other/ch_Example123',
+        '/payment/prod_FixturePro123',
+      ]) {
+        setCreemRedirect(location);
+        const response = await redirectToCreem(request(creemEndpoint), creemContext);
+        assert.equal(response.status, 502);
+        assert.equal(response.headers.get('location'), null);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
     assert.equal((await readQr(request(`/api/billing/orders/${creemId}/qr`), creemContext)).status, 404);
     assert.equal(orderCheckoutChannel({ ...creemCheckout.order, productId: 'PRO', amountCents: 1 }, {}), null);
 

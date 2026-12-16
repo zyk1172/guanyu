@@ -4,6 +4,16 @@ import { getPaymentUrl, getProduct, type CheckoutPaymentMethod, type ProductId }
 export const CHECKOUT_PENDING = 'CHECKOUT_PENDING';
 export const CHECKOUT_HEADERS = { 'Cache-Control': 'private, no-store' };
 
+const CREEM_HOST = 'www.creem.io';
+
+function isCreemHost(hostname: string) {
+  return hostname === CREEM_HOST || hostname === 'creem.io';
+}
+
+function isPlainHttps(url: URL) {
+  return url.protocol === 'https:' && !url.username && !url.password && !url.port && !url.hash;
+}
+
 export function checkoutChannel(productId: ProductId, method: CheckoutPaymentMethod, setting: Record<string, unknown>) {
   const configuredLink = getPaymentUrl(productId, method, setting);
   if (configuredLink) {
@@ -13,9 +23,9 @@ export function checkoutChannel(productId: ProductId, method: CheckoutPaymentMet
         ? /^\/test\/payment\/prod_[A-Za-z0-9]+\/?$/
         : /^\/payment\/prod_[A-Za-z0-9]+\/?$/;
       const trustedTarget = method === 'creem'
-        ? (['creem.io', 'www.creem.io'].includes(url.hostname) && creemPath.test(url.pathname))
+        ? isCreemHost(url.hostname) && creemPath.test(url.pathname)
         : url.hostname === 'qr.alipay.com' && /^\/[a-z\d]+\/?$/i.test(url.pathname);
-      if (trustedTarget && url.protocol === 'https:' && !url.username && !url.password && !url.port && !url.hash && !url.search) {
+      if (trustedTarget && isPlainHttps(url) && !url.search) {
         return { kind: 'hosted' as const, url: url.href };
       }
     } catch { /* Invalid checkout configuration is unavailable. */ }
@@ -45,4 +55,28 @@ export function orderCheckoutChannel(order: CheckoutOrder & { productId: string 
     return { kind: channel.kind, url: url.href };
   }
   return channel;
+}
+
+export async function openCreemCheckout(shareLink: string) {
+  const share = new URL(shareLink);
+  share.hostname = CREEM_HOST;
+  const sessionPath = share.pathname.replace('/payment/', '/checkout/').replace(/\/?$/, '/');
+
+  try {
+    // Creem creates the session from the share link, including the order metadata.
+    // Read its redirect without sending the browser through the bare Creem domain.
+    const response = await fetch(share, { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    const location = response.headers.get('location');
+    void response.body?.cancel().catch(() => {});
+    if (![301, 302, 303, 307, 308].includes(response.status) || !location) return null;
+
+    const session = new URL(location, share);
+    if (!isPlainHttps(session) || !isCreemHost(session.hostname) || !session.pathname.startsWith(sessionPath)
+      || !/^ch_[A-Za-z0-9]+\/?$/.test(session.pathname.slice(sessionPath.length))) return null;
+
+    session.hostname = CREEM_HOST;
+    return session;
+  } catch {
+    return null;
+  }
 }
