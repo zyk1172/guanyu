@@ -118,9 +118,10 @@ type RssSourceOption = {
   recommended?: boolean;
 };
 
-export default function AccountWorkspace({ account, isSuperAdmin, view = 'account' }: {
+export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, view = 'account' }: {
   account: { id: string; email?: string | null };
   isSuperAdmin: boolean;
+  supportEmail?: string;
   view?: 'account' | 'system';
 }) {
   const { prompt, confirm } = useConfirmation();
@@ -749,6 +750,12 @@ export default function AccountWorkspace({ account, isSuperAdmin, view = 'accoun
           <div>
             <h1 className="ui-page-title">{t('account.title')}</h1>
             <p className="text-xs text-[var(--color-text-muted)]">{t('account.description')}</p>
+            {supportEmail && (
+              <p className="mt-2 [overflow-wrap:anywhere]">
+                {language.startsWith('zh') ? '观隅客服' : 'Guanyu support'} ·{' '}
+                <a className="underline underline-offset-4" href={`mailto:${supportEmail}`}>{supportEmail}</a>
+              </p>
+            )}
           </div>
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <div className="grid w-full grid-cols-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5 sm:flex sm:w-auto">
