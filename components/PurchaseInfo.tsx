@@ -31,7 +31,10 @@ export default function PurchaseInfo({ page, products, supportEmail }: Props) {
           <p className="tabular-nums">{format(product.prices.CNY, 'CNY')} · {format(product.prices.USD, 'USD')}</p>
         </li>)}
       </ul>
-      <p>{text('具体付款方式以账户页显示为准。Creem 处理美元付款并在结账时显示适用税费。付款后提交凭证，核对通过即可使用权益。', 'Available payment methods are shown in your account. Creem processes US dollar payments and displays any applicable taxes at checkout. Submit your payment reference to receive access after review.')}</p>
+      <p>{text(
+        '从观隅账户发起 Creem 付款（包括在 Creem 结账页选择支付宝），付款确认后点数和套餐权益自动到账。Creem 会在结账时显示适用税费。直接扫支付宝个人收款码付款后，请在观隅收银台提交付款流水号，等待人工核对。',
+        'When you start checkout from your Guanyu account and pay through Creem, your credits and pack benefits are added automatically once payment is confirmed. This includes using Alipay in Creem checkout, where any applicable taxes are shown. If you pay directly by scanning the personal Alipay QR code, return to Guanyu checkout and submit your transaction reference for manual review.',
+      )}</p>
       <ButtonLink href="/account" variant="primary">{text('前往账户选购', 'Browse packs in your account')}</ButtonLink>
     </>}
     {page === 'terms' && <>
