@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getOrCreateAppSetting } from '@/lib/billing';
 import { CHECKOUT_HEADERS, CHECKOUT_PENDING, checkoutChannel, checkoutOrderSelect } from '@/lib/checkout';
+import { getCreemConfig } from '@/lib/creem';
 import { ensureRuntimeSchema } from '@/lib/db-bootstrap';
 import { prisma } from '@/lib/prisma';
 import { CHECKOUT_PAYMENT_METHODS, getProduct } from '@/lib/product-catalog';
@@ -34,6 +35,8 @@ export async function POST(request: NextRequest) {
   await ensureRuntimeSchema();
   const setting = await getOrCreateAppSetting();
   const channel = checkoutChannel(productId, paymentMethod, setting);
+  const creemConfig = paymentMethod === 'creem' && channel?.kind === 'hosted' ? getCreemConfig() : null;
+  const creemProductId = creemConfig && channel?.kind === 'hosted' ? new URL(channel.url).pathname.split('/').filter(Boolean).at(-1) : null;
 
   try {
     const result = await prisma.$transaction(async (tx) => {
@@ -75,11 +78,12 @@ export async function POST(request: NextRequest) {
           currency: product.currency,
           points: product.points,
           proAccessDays: product.proAccessDays,
-          // This status becomes reviewable only after the owner supplies a transaction reference.
           status: CHECKOUT_PENDING,
           userId: user.id,
           paymentMethod,
           paymentProvider: paymentMethod === 'creem' ? 'creem' : 'alipay',
+          creemProductId,
+          creemCheckoutMode: creemProductId ? creemConfig?.mode : null,
           clientRequestId,
         },
         select: { id: true },

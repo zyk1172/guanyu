@@ -16,7 +16,7 @@
     "test:report-schema": "tsx --test scripts/report-schema.test.ts scripts/report-evidence.test.ts scripts/onboarding.test.ts scripts/report-comparison.test.ts scripts/report-emphasis.test.ts",
     "test:report-exports": "tsx scripts/report-export-emphasis-smoke.ts",
     "test:task-quote": "tsx scripts/task-quote-smoke.ts",
-    "test:order-status": "tsx scripts/order-status-smoke.ts",
+    "test:order-status": "tsx scripts/order-status-smoke.ts && tsx scripts/creem-fulfillment-smoke.ts",
     "test:comparison": "tsx scripts/report-comparison-smoke.ts",
     "test:discussion": "tsx scripts/discussion-smoke.ts",
     "test:round2": "tsx --test scripts/round2-security.test.ts",

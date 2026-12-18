@@ -441,6 +441,9 @@ model PurchaseOrder {
   providerTransactionId String?   @unique
   paymentEmail          String?
   webhookEventId        String?   @unique
+  creemProductId        String?
+  creemCheckoutMode     String?
+  creemCheckoutId       String?   @unique
   clientRequestId       String?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
