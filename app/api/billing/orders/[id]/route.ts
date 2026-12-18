@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getOrCreateAppSetting } from '@/lib/billing';
 import { CHECKOUT_HEADERS, CHECKOUT_PENDING, checkoutOrderSelect, orderCheckoutChannel } from '@/lib/checkout';
+import { getCreemConfig } from '@/lib/creem';
 import { notifyAdminsPendingOrder, notifyUserPendingOrder } from '@/lib/email';
 import { normalizePaymentReference } from '@/lib/payment-core.mjs';
 import { prisma } from '@/lib/prisma';
@@ -18,16 +19,26 @@ export async function GET(request: NextRequest, { params }: Context) {
   const user = await getCurrentUser(request);
   if (!user) return NextResponse.json({ error: '请先登录。' }, { status: 401, headers: CHECKOUT_HEADERS });
   const { id } = await params;
-  const order = id.length <= 100 && await prisma.purchaseOrder.findFirst({
-    where: { id, userId: user.id }, select: { ...checkoutOrderSelect, productId: true },
+  const storedOrder = id.length <= 100 && await prisma.purchaseOrder.findFirst({
+    where: { id, userId: user.id }, select: { ...checkoutOrderSelect, productId: true, creemCheckoutMode: true },
   });
-  if (!order) return NextResponse.json({ error: '订单不存在。' }, { status: 404, headers: CHECKOUT_HEADERS });
+  if (!storedOrder) return NextResponse.json({ error: '订单不存在。' }, { status: 404, headers: CHECKOUT_HEADERS });
+  const { creemCheckoutMode, ...order } = storedOrder;
+  const creemUrl = `/api/billing/orders/${encodeURIComponent(id)}/creem`;
+  if (creemCheckoutMode) {
+    const available = order.status === CHECKOUT_PENDING && getCreemConfig()?.mode === creemCheckoutMode;
+    return NextResponse.json({
+      order,
+      automaticPayment: true,
+      channel: available ? { kind: 'hosted', url: creemUrl } : null,
+    }, { headers: CHECKOUT_HEADERS });
+  }
   const channel = order.status === CHECKOUT_PENDING ? orderCheckoutChannel(order, await getOrCreateAppSetting()) : null;
   const clientChannel = channel?.kind === 'qr' ? { kind: 'qr' } : channel;
   if (channel?.kind === 'hosted' && order.paymentMethod === 'creem') {
     return NextResponse.json({
       order,
-      channel: { kind: 'hosted', url: `/api/billing/orders/${encodeURIComponent(id)}/creem` },
+      channel: { kind: 'hosted', url: creemUrl },
     }, { headers: CHECKOUT_HEADERS });
   }
   return NextResponse.json({ order, channel: clientChannel }, { headers: CHECKOUT_HEADERS });
@@ -55,6 +66,7 @@ export async function PATCH(request: NextRequest, { params }: Context) {
         await tx.purchaseOrder.update({ where: { id }, data: { status: 'CANCELLED' } });
         return { status: 200, orderStatus: 'CANCELLED' };
       }
+      if (order.creemCheckoutMode) return { status: 409, error: '此订单由 Creem 自动确认，请刷新订单状态。' };
       const reference = normalizePaymentReference(order.paymentMethod, action.reference);
       if (!reference) return { status: 400, error: '付款凭证编号格式无效，请核对付款记录。' };
       if (order.status === 'PAYMENT_SUBMITTED' && order.providerTransactionId === reference) {

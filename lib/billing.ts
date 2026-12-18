@@ -7,6 +7,7 @@ import { getProduct, type PaymentMethod, type ProductId } from '@/lib/product-ca
 import { calculateProAccessExpiry } from '@/lib/pro-access-core.mjs';
 import { ANALYZE_ADMISSION_ACTION, reserveAnalyzeJobAdmission } from '@/lib/rate-limit';
 import { discussionAuthorSelect } from '@/lib/discussion-dto';
+import { matchesCreemPayment, type CreemPayment } from '@/lib/creem';
 
 // All arithmetic uses integer hundredths. The database stores the same value in
 // DECIMAL(12,2); no JS floating-point amount is used for billing decisions.
@@ -279,12 +280,22 @@ export async function createDiscussionMessageWithCharge(params: {
 
 const OPEN_ORDER_STATUSES = ['pending', 'PENDING', 'PAYMENT_SUBMITTED', 'PAID'];
 
-export async function fulfillOrder(orderId: string, adminNote = '') {
+export class CreemPaymentMismatch extends Error {}
+
+export async function fulfillOrder(orderId: string, adminNote = '', creemPayment?: CreemPayment) {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`guanyu-order:${orderId}`}));`;
-    const order = await tx.purchaseOrder.findUnique({ where: { id: orderId } }); if (!order) throw new Error('订单不存在。');
+    const order = await tx.purchaseOrder.findUnique({ where: { id: orderId } });
+    const providerTransactionId = creemPayment && `creem:${creemPayment.order.id}`;
+    if (creemPayment && (!order || order.paymentMethod !== 'creem' || !matchesCreemPayment(creemPayment, order)
+      || (order.providerTransactionId && order.providerTransactionId !== providerTransactionId))) {
+      throw new CreemPaymentMismatch();
+    }
+    if (!order) throw new Error('订单不存在。');
     if (['FULFILLED', 'confirmed'].includes(order.status)) return { order, repeated: true as const };
-    if (!OPEN_ORDER_STATUSES.includes(order.status)) throw new Error('订单已经处理过。');
+    // A hosted session may still complete after the local order was cancelled.
+    const payable = creemPayment ? ['CHECKOUT_PENDING', 'CANCELLED', 'PAID'] : OPEN_ORDER_STATUSES;
+    if (!payable.includes(order.status)) throw new Error('订单已经处理过。');
     await changeBalance(tx, order.userId, pointsToCents(order.points), { transactionType: 'CREDIT_PURCHASE', description: `确认套餐订单 ${order.id}`, orderId: order.id, idempotencyKey: `order-credit:${order.id}` });
     const purchasedDays = Math.max(0, order.proAccessDays || 0);
     const existing = await tx.user.findUnique({
@@ -309,7 +320,13 @@ export async function fulfillOrder(orderId: string, adminNote = '') {
         },
       });
     }
-    const fulfilled = await tx.purchaseOrder.update({ where: { id: orderId }, data: { status: 'FULFILLED', confirmedAt: new Date(), fulfilledAt: new Date(), paidAt: order.paidAt || new Date(), adminNote } });
+    const fulfilled = await tx.purchaseOrder.update({
+      where: { id: orderId },
+      data: {
+        status: 'FULFILLED', confirmedAt: new Date(), fulfilledAt: new Date(), paidAt: order.paidAt || new Date(), adminNote,
+        ...(creemPayment && { providerTransactionId, webhookEventId: creemPayment.eventId }),
+      },
+    });
     return { order: fulfilled, repeated: false as const };
   });
 }
