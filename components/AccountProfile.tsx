@@ -75,7 +75,7 @@ export default function AccountProfile({ onEmailVerified }: { onEmailVerified: (
   async function createPasskey(optionsJSON: PublicKeyCredentialCreationOptionsJSON) {
     let credential;
     try { credential = await startRegistration({ optionsJSON }); }
-    catch (failure) { throw new Error(describePasskeyError(failure)); }
+    catch (failure) { throw new AccountActionError(describePasskeyError(failure), 'PASSKEY_DEVICE_ERROR'); }
     const { key } = await request('/api/passkeys/verify', 'POST', { mode: 'register', response: credential, name: keyName.trim() || text('我的通行密钥', 'My passkey') });
     if (key?.id) setKeys(previous => [key, ...previous]);
     else setReload(value => value + 1);
@@ -102,7 +102,10 @@ export default function AccountProfile({ onEmailVerified }: { onEmailVerified: (
       description={text('请验证一次身份，随后按设备提示创建新的通行密钥。', 'Verify your identity once, then follow your device’s instructions to create a passkey.')}
       submitLabel={text('验证并添加', 'Verify and add')} canUseEmail={profile?.emailVerified}
       verifyPasskey={keys.length ? verifyExistingPasskey : undefined}
-      onSubmit={registerWith} close={close} opener={returnFocus} />, opener);
+      onSubmit={async proof => {
+        const registration = await request('/api/passkeys/options', 'POST', { mode: 'register', ...proof });
+        return () => createPasskey(registration);
+      }} close={close} opener={returnFocus} />, opener);
   }
 
   async function addPasskey(opener: HTMLButtonElement) {

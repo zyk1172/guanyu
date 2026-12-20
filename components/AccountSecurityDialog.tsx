@@ -39,7 +39,7 @@ export default function AccountSecurityDialog({
   danger?: boolean;
   fields?: 'new-email' | 'new-password';
   verifyPasskey?: () => Promise<() => Promise<void>>;
-  onSubmit: (proof: AccountProof, fields: AccountSecurityFields) => Promise<void>;
+  onSubmit: (proof: AccountProof, fields: AccountSecurityFields) => Promise<void | (() => Promise<void>)>;
   close: () => void;
   opener: HTMLElement | null;
 }) {
@@ -92,13 +92,16 @@ export default function AccountSecurityDialog({
       void run(async () => {
         if (continuation) {
           try { await continuation(); }
-          catch (failure) { setContinuation(null); throw failure; }
+          catch (failure) {
+            if (!(failure instanceof AccountActionError && failure.code === 'PASSKEY_DEVICE_ERROR')) setContinuation(null);
+            throw failure;
+          }
         } else if (method === 'passkey' && verifyPasskey) {
           const next = await verifyPasskey();
           setContinuation(() => next);
           return;
         } else {
-          await onSubmit({
+          const next = await onSubmit({
             ...(method === 'password' ? { password: String(data.get('password') || '') } : {}),
             ...(method === 'email' ? { emailCode: String(data.get('emailCode') || '') } : {}),
           }, {
@@ -107,6 +110,10 @@ export default function AccountSecurityDialog({
             newPassword: String(data.get('newPassword') || ''),
             confirmPassword: String(data.get('confirmPassword') || ''),
           });
+          if (next) {
+            setContinuation(() => next);
+            return;
+          }
         }
         close();
       });
@@ -124,7 +131,7 @@ export default function AccountSecurityDialog({
       {!continuation && method === 'password' && <label className="ui-prompt-field"><span className="ui-field-label">{zh ? '当前密码' : 'Current password'}</span><Input ref={firstField} name="password" type="password" autoComplete="current-password" maxLength={1024} required /></label>}
       {fields === 'new-email' && <div className="space-y-2">
         <label className="ui-prompt-field"><span className="ui-field-label">{zh ? '新邮箱地址' : 'New email address'}</span><Input ref={method === 'recent' ? firstField : undefined} type="email" autoComplete="email" maxLength={254} required value={newEmail} onChange={event => setNewEmail(event.target.value)} /></label>
-        <Button variant="secondary" disabled={busy || !newEmail.trim()} onClick={() => void run(() => sendCode(true))}>{sent.next === newEmail ? (zh ? '重发新邮箱验证码' : 'Resend new email code') : (zh ? '发送新邮箱验证码' : 'Send new email code')}</Button>
+        <Button variant="secondary" disabled={busy || !newEmail.trim()} onClick={() => void run(() => sendCode(true))}>{sent.next && sent.next === newEmail ? (zh ? '重发新邮箱验证码' : 'Resend new email code') : (zh ? '发送新邮箱验证码' : 'Send new email code')}</Button>
         {sent.next === newEmail && sent.next && <p role="status" className="text-sm text-[var(--color-text-muted)]">{zh ? '验证码已发至新邮箱，用于确认归属。' : 'Code sent to verify the new email address.'}</p>}
         <label className="ui-prompt-field"><span className="ui-field-label">{zh ? '新邮箱验证码' : 'New email code'}</span><Input key={newEmail} name="newCode" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required /></label>
       </div>}
