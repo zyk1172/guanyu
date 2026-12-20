@@ -83,7 +83,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.3",
     "@types/jsdom": "21.1.7",
-    "@types/node": "^20",
+    "@types/node": "^26",
     "@types/nodemailer": "^8.0.1",
     "@types/pdfkit": "^0.17.6",
     "@types/pg": "^8.23.1",
