@@ -23,11 +23,23 @@ async function main() {
   const {report,originalContent}=getDemoReport('zh-CN');
   let outputReport=report;
   let calls=0;
+  let timelineSearches = 0;
+  const updates = [
+    { date: '2026-06-10', title: '图书馆公布试点', url: 'https://library.example/notice', snippet: '图书馆于6月10日公布延时开放试点。' },
+    { date: '2026-06-12', title: '试点正式启动', url: 'https://city.example/update', snippet: '6月12日，图书馆启动延时开放试点。' },
+  ];
   let rejectTools=false;
   let rejectCredentials=false;
   let rewrite: unknown;
   let assessment: unknown = {status:'usable',evidence:originalContent.slice(0,50)};
   const server=createServer(async (request,response)=>{
+    if (request.url?.startsWith('/search?')) {
+      const query = new URL(request.url, 'http://localhost').searchParams.get('q') || '';
+      if (query.includes('官方通报 最新进展')) timelineSearches++;
+      response.writeHead(200, {'content-type':'application/json'});
+      response.end(JSON.stringify({ results: updates.map(item => ({ ...item, content: item.snippet, publishedDate: item.date })) }));
+      return;
+    }
     let body=''; for await(const chunk of request) body+=chunk;
     const requestBody = JSON.parse(body); calls++;
     if (rejectCredentials || (rejectTools && requestBody.tools?.length)) {
@@ -41,7 +53,8 @@ async function main() {
   });
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   const baseUrl=`http://127.0.0.1:${(server.address() as {port:number}).port}`;
-  const previous={OPENAI_BASE_URL:process.env.OPENAI_BASE_URL,ALLOW_PRIVATE_ADMIN_LLM:process.env.ALLOW_PRIVATE_ADMIN_LLM};
+  const previous={OPENAI_BASE_URL:process.env.OPENAI_BASE_URL,ALLOW_PRIVATE_ADMIN_LLM:process.env.ALLOW_PRIVATE_ADMIN_LLM,
+    WEB_RESEARCH_SEARXNG_URL:process.env.WEB_RESEARCH_SEARXNG_URL,WEB_RESEARCH_ALLOW_PRIVATE_SEARXNG:process.env.WEB_RESEARCH_ALLOW_PRIVATE_SEARXNG};
   process.env.OPENAI_BASE_URL=baseUrl;process.env.ALLOW_PRIVATE_ADMIN_LLM='true';
   const suffix=crypto.randomUUID();
   const model=await prisma.platformModelConfig.create({data:{configKey:`article-input-${suffix}`,displayName:'Local fictional article-input fixture',baseUrl,modelId:'fixture',apiKeyEncrypted:encryptSecret('local-only'),searchMode:'none'}});
@@ -182,7 +195,37 @@ async function main() {
       else process.env.GUANYU_ARTICLE_CRAWL_HOSTS = originalHosts;
       await prisma.newsSearchCache.deleteMany({ where: { cacheKey: { in: [cache, slot] } } });
     }
-    console.log('Article input smoke passed: auth/CSRF/SSRF, invalid text rejected before job/model usage, unavailable/non-news/mismatched/missing or invented assessments never save or charge, terminal job failure, and valid direct/job analysis with single billing.');
+    process.env.WEB_RESEARCH_SEARXNG_URL = baseUrl;
+    process.env.WEB_RESEARCH_ALLOW_PRIVATE_SEARXNG = 'true';
+    await prisma.platformModelConfig.update({ where: { id: model.id }, data: { searchMode: 'platform' } });
+    rewrite = {
+      ...report, inputAssessment: assessment,
+      eventTimeline: [...updates].reverse().map(item => ({
+        date: item.date, title: item.title, summary: item.snippet, status: 'official',
+        sources: [{ url: item.url, evidenceQuote: item.snippet }],
+      })),
+    };
+    const timelineBalance = await balance();
+    const beforeTimelineCalls = calls;
+    await prisma.rateLimitEvent.updateMany({
+      where: { userId: user.id, action: ANALYZE_ADMISSION_ACTION },
+      data: { createdAt: new Date(Date.now() - 6 * 60_000) },
+    });
+    const timelineJob = await createAnalyzeJob(user.id, input);
+    await runAnalyzeJob(timelineJob.id);
+    const completedTimeline = await prisma.auditJob.findUniqueOrThrow({ where: { id: timelineJob.id } });
+    assert.equal(completedTimeline.status, 'completed', completedTimeline.error || '');
+    const timelineAudit = await prisma.audit.findUniqueOrThrow({ where: { id: completedTimeline.auditId! } });
+    const timeline = JSON.parse(timelineAudit.auditResultJson).eventTimeline;
+    assert.equal(timelineSearches, 1);
+    assert.equal(timeline.status, 'available');
+    assert.deepEqual(timeline.entries.map((entry: { date: string }) => entry.date), updates.map(item => item.date));
+    assert.deepEqual(timeline.entries[1].sources, [{ url: updates[1].url, title: updates[1].title, publishedAt: updates[1].date }]);
+    await runAnalyzeJob(timelineJob.id);
+    assert.equal(timelineSearches, 1);
+    assert.equal(calls, beforeTimelineCalls + 1);
+    assert.equal(await balance(), timelineBalance - 300);
+    console.log('Article input smoke passed, including sourced timeline research, chronological persistence and single billing on retry.');
   } finally {
     await prisma.modelUsageEvent.deleteMany({where:{userId:user.id}});
     await prisma.user.delete({where:{id:user.id}});

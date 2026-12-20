@@ -1,9 +1,8 @@
 'use client';
 
 import type { AnalysisQuote } from '@/lib/analysis-quote';
+import HomeReportLists from '@/components/HomeReportLists';
 import SiteFooter from '@/components/SiteFooter';
-import { ArrowRight } from 'lucide-react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AnalysisForm from '../components/AnalysisForm';
@@ -45,7 +44,7 @@ function waitForPoll(delay: number, signal: AbortSignal) {
 
 export default function Home() {
   const router = useRouter();
-  const { language,t } = useUiLanguage();
+  const { language, t } = useUiLanguage();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastSubmittedData, setLastSubmittedData] = useState<AuditSubmitData | null>(null);
@@ -219,7 +218,7 @@ export default function Home() {
             {activeJobId && !isLoading && <p role="status" className="text-sm text-[var(--color-text-muted)]">{t('home.backgroundJob')}</p>}
             {error && <div ref={errorPanel} className="scroll-mt-24"><ErrorMessage message={error} onRetry={activeJobId || lastSubmittedData ? handleRetry : undefined} /></div>}
         </div>
-        <p className="news-public-link"><Link href="/audits">{language.startsWith('zh')?'公开审读 · 浏览报告':'Public reviews · Browse reports'}<ArrowRight size={18} strokeWidth={1.75} aria-hidden="true"/></Link></p>
+        <HomeReportLists />
       </div>
       <SiteFooter />
     </main>

@@ -6,7 +6,7 @@ export default async function AccountPage() {
   return (
     <AccountWorkspace
       key={user.id}
-      account={{ id: user.id, email: user.email }}
+      account={{ id: user.id, email: user.email, emailVerified: user.emailVerified }}
       isSuperAdmin={isSuperAdmin}
       supportEmail={process.env.GUANYU_SUPPORT_EMAIL?.trim()}
     />

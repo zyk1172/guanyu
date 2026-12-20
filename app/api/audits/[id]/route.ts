@@ -1,4 +1,4 @@
-import { after, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { AccessError } from '@/lib/access';
 import { deleteManagedAudit, updateAuditVisibility } from '@/lib/audit-management';
 import { getSuperAdminStatus } from '@/lib/admin';
@@ -51,20 +51,6 @@ export async function GET(
     } catch (error) {
       console.error('Reserve audit view count failed:', id, error);
     }
-    if (shouldCountView) after(async () => {
-      try {
-        await prisma.audit.update({
-          where: { id },
-          data: {
-            viewCount: { increment: 1 },
-            heatScore: { increment: 1 },
-          },
-        });
-      } catch (error) {
-        console.error('Increment audit view count failed:', id, error);
-      }
-    });
-
     const canManage = currentAudit.userId === userId || isSuperAdmin;
     const dto = auditDtoForAccess(currentAudit, canManage, isSuperAdmin);
     return NextResponse.json({

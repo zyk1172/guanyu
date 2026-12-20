@@ -3,6 +3,7 @@
 import { useConfirmation } from '@/components/ui/ConfirmationProvider';
 
 import AccountProfile from '@/components/AccountProfile';
+import AccountSecurityDialog, { readAccountResponse } from '@/components/AccountSecurityDialog';
 import { Button, ButtonLink, Input, Panel, Select, Textarea } from '@/components/ui/controls';
 
 import DeepseekSearchSettings from '@/components/DeepseekSearchSettings';
@@ -119,12 +120,12 @@ type RssSourceOption = {
 };
 
 export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, view = 'account' }: {
-  account: { id: string; email?: string | null };
+  account: { id: string; email?: string | null; emailVerified?: boolean };
   isSuperAdmin: boolean;
   supportEmail?: string;
   view?: 'account' | 'system';
 }) {
-  const { prompt, confirm } = useConfirmation();
+  const { prompt, confirm, action } = useConfirmation();
   const router = useRouter();
   const { language, t } = useUiLanguage();
 
@@ -163,13 +164,8 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
   const [isCreatingOrder, setIsCreatingOrder] = useState(false);
   const orderRequestLock = useRef(false);
   const orderRequest = useRef<{ selection: string; id: string } | null>(null);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmNewPassword, setConfirmNewPassword] = useState('');
-  const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(Boolean(account.emailVerified));
   const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
-  const [isExportingData, setIsExportingData] = useState(false);
-  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [privacyMessage, setPrivacyMessage] = useState<string | null>(null);
   const [feedbackType, setFeedbackType] = useState('bug');
   const [feedbackMessage, setFeedbackMessage] = useState('');
@@ -430,97 +426,54 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
     }
   };
 
-  const handleChangePassword = async (event: React.FormEvent) => {
-    event.preventDefault();
+  function handleChangePassword(opener: HTMLButtonElement) {
     setPasswordMessage(null);
-    if (newPassword.length < 8) {
-      setPasswordMessage(t('auth.passwordMinEight'));
-      return;
-    }
-    if (newPassword !== confirmNewPassword) {
-      setPasswordMessage(t('auth.passwordMismatch'));
-      return;
-    }
-    setIsChangingPassword(true);
-    try {
-      const response = await fetch('/api/account/password', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currentPassword, newPassword, confirmPassword: confirmNewPassword }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setPasswordMessage(data.error || t('account.passwordChangeFailed'));
-        return;
-      }
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmNewPassword('');
-      setPasswordMessage(data.message || t('account.passwordChanged'));
-    } catch {
-      setPasswordMessage(t('account.passwordChangeFailed'));
-    } finally {
-      setIsChangingPassword(false);
-    }
-  };
+    const zh = language.startsWith('zh');
+    void action(({ close, opener: returnFocus }) => <AccountSecurityDialog title={t('account.changePassword')}
+      description={t('account.passwordDescription')} submitLabel={t('account.changePassword')} fields="new-password"
+      onSubmit={async ({ password }, { newPassword, confirmPassword }) => {
+        if (newPassword !== confirmPassword) throw new Error(t('auth.passwordMismatch'));
+        const response = await fetch('/api/account/password', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ currentPassword: password, newPassword, confirmPassword }),
+        });
+        await readAccountResponse(response, zh);
+        setPasswordMessage(t('account.passwordChanged'));
+      }} close={close} opener={returnFocus} />, opener);
+  }
 
-  const handleExportData = async () => {
+  function handleExportData(opener: HTMLButtonElement) {
     setPrivacyMessage(null);
-    setIsExportingData(true);
-    try {
-      const password = await prompt(language.startsWith('zh') ? '输入当前密码以下载你的账号数据。' : 'Enter your current password to download your account data.', { secret: true });
-      if (!password) return;
-      const response = await fetch('/api/account/data', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-        cache: 'no-store',
-      });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        setPrivacyMessage(data.error || t('account.privacyFailed'));
-        return;
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'guanyu-data.json';
-      link.click();
-      URL.revokeObjectURL(url);
-      setPrivacyMessage(t('account.dataExported'));
-    } catch {
-      setPrivacyMessage(t('account.privacyFailed'));
-    } finally {
-      setIsExportingData(false);
-    }
-  };
+    const zh = language.startsWith('zh');
+    void action(({ close, opener: returnFocus }) => <AccountSecurityDialog title={t('account.exportData')} canUseEmail={emailVerified}
+      description={zh ? '验证后将下载一份包含你个人账号数据的文件。' : 'Verify your identity to download a file with your personal account data.'}
+      submitLabel={t('account.exportData')} onSubmit={async proof => {
+        const response = await fetch('/api/account/data', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(proof), cache: 'no-store',
+        });
+        if (!response.ok) await readAccountResponse(response, zh);
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'guanyu-data.json';
+        link.click();
+        URL.revokeObjectURL(url);
+        setPrivacyMessage(t('account.dataExported'));
+      }} close={close} opener={returnFocus} />, opener);
+  }
 
-  const handleDeleteAccount = async () => {
-    if (!await confirm(t('account.deleteAccountConfirm'))) return;
-    const confirmation = await prompt(t('account.deleteAccountHint'), { secret: true, label: language.startsWith('zh') ? '当前密码或邮箱验证码' : 'Current password or email code' });
-    if (!confirmation) return;
+  function handleDeleteAccount(opener: HTMLButtonElement) {
     setPrivacyMessage(null);
-    setIsDeletingAccount(true);
-    try {
-      const response = await fetch('/api/account/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirmation }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setPrivacyMessage(data.error || t('account.privacyFailed'));
-        return;
-      }
-      setPrivacyMessage(t('account.accountDeleted'));
-      window.location.href = '/login';
-    } catch {
-      setPrivacyMessage(t('account.privacyFailed'));
-    } finally {
-      setIsDeletingAccount(false);
-    }
-  };
+    const zh = language.startsWith('zh');
+    void action(({ close, opener: returnFocus }) => <AccountSecurityDialog title={t('account.deleteAccount')} canUseEmail={emailVerified} danger
+      description={t('account.deleteAccountConfirm')} submitLabel={t('account.deleteAccount')} onSubmit={async proof => {
+        const response = await fetch('/api/account/delete', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(proof),
+        });
+        await readAccountResponse(response, zh);
+        router.replace('/login');
+      }} close={close} opener={returnFocus} />, opener);
+  }
 
   const handleConfirmOrder = async (orderId: string) => {
     if (adminOrderActionLock.current) return;
@@ -831,7 +784,7 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
               )}
             </Panel>
           )}
-          {activeTab === 'info' && <Panel as="div" className="col-span-full"><AccountProfile onEmailVerified={fetchBilling} /></Panel>}
+          {activeTab === 'info' && <Panel as="div" className="col-span-full"><AccountProfile onEmailVerified={() => { setEmailVerified(true); void fetchBilling(); }} /></Panel>}
           <Panel as="div" className="system flex min-w-0 flex-col gap-4 space-y-4">
             {activeTab === 'info' && (
               <>
@@ -848,57 +801,26 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
               <dt className="text-[var(--color-text-muted)]">{t('account.role')}</dt>
               <dd>{isSuperAdmin ? t('account.superAdmin') : t('account.user')}</dd>
             </dl>
-            <form onSubmit={handleChangePassword} className="border-t border-[var(--color-border)] pt-4">
-              <div>
-                <h3 className="text-sm font-semibold">{t('account.passwordTitle')}</h3>
-                <p className="mt-1 text-xxs leading-relaxed text-[var(--color-text-muted)]">{t('account.passwordDescription')}</p>
-              </div>
-              <div className="mt-3 grid gap-2">
-                <Input
-                  type="password"
-                  value={currentPassword}
-                  onChange={(event) => setCurrentPassword(event.target.value)}
-                  aria-label={t('account.currentPassword')}
-                  placeholder={t('account.currentPassword')}
-                  autoComplete="current-password"
-               />
-                <Input
-                  type="password"
-                  value={newPassword}
-                  onChange={(event) => setNewPassword(event.target.value)}
-                  aria-label={t('account.newPassword')}
-                  placeholder={t('account.newPassword')}
-                  autoComplete="new-password"
-               />
-                <Input
-                  type="password"
-                  value={confirmNewPassword}
-                  onChange={(event) => setConfirmNewPassword(event.target.value)}
-                  aria-label={t('account.confirmNewPassword')}
-                  placeholder={t('account.confirmNewPassword')}
-                  autoComplete="new-password"
-               />
-              </div>
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xxs text-[var(--color-text-muted)]">{t('account.passwordHint')}</p>
-                <Button variant="primary" type="submit" disabled={isChangingPassword}>
-                  {isChangingPassword ? t('account.passwordChanging') : t('account.changePassword')}
-                </Button>
-              </div>
-              {passwordMessage && <p className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-xs font-semibold text-[var(--color-text)]" role="status">{passwordMessage}</p>}
-            </form>
+            <section className="border-t border-[var(--color-border)] pt-4">
+              <h3 className="text-sm font-semibold">{t('account.passwordTitle')}</h3>
+              <p className="mt-1 text-sm text-[var(--color-text-muted)]">{t('account.passwordDescription')}</p>
+              <Button variant="secondary" className="mt-3" onClick={event => handleChangePassword(event.currentTarget)}>
+                {t('account.changePassword')}
+              </Button>
+              {passwordMessage && <p className="mt-3 text-sm text-[var(--color-success)]" role="status">{passwordMessage}</p>}
+            </section>
             <section className="border-t border-[var(--color-border)] pt-4">
               <h3 className="text-sm font-semibold">{t('account.privacyTitle', '账号数据')}</h3>
-              <p className="mt-1 text-xxs leading-relaxed text-[var(--color-text-muted)]">{t('account.deleteAccountHint')}</p>
+              <p className="mt-1 text-xxs leading-relaxed text-[var(--color-text-muted)]">{language.startsWith('zh') ? '导出个人数据或永久删除账号。' : 'Export your personal data or permanently delete your account.'}</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <ButtonLink variant="secondary" href="/saved-articles">
                   {t('saved.title')}
                 </ButtonLink>
-                <Button variant="primary" type="button" disabled={isExportingData} onClick={handleExportData}>
-                  {isExportingData ? t('account.exportingData') : t('account.exportData')}
+                <Button variant="primary" type="button" onClick={event => handleExportData(event.currentTarget)}>
+                  {t('account.exportData')}
                 </Button>
-                <Button variant="danger" type="button" disabled={isDeletingAccount} onClick={handleDeleteAccount}>
-                  {isDeletingAccount ? t('account.deletingAccount') : t('account.deleteAccount')}
+                <Button variant="danger" type="button" onClick={event => handleDeleteAccount(event.currentTarget)}>
+                  {t('account.deleteAccount')}
                 </Button>
               </div>
               {privacyMessage && <p className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-xs font-semibold text-[var(--color-text)]" role="status">{privacyMessage}</p>}

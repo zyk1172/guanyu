@@ -22,6 +22,8 @@ import { decodePlatformModelSnapshot, platformModelSnapshot, resolvePlatformMode
 import { invokeModel, type ModelInvocationResult, type RuntimeUsage } from '@/lib/model-runtime';
 import { recordModelUsage } from '@/lib/model-usage';
 import { normalizeEvidenceReferences } from '@/lib/report-evidence';
+import { normalizeReportTimeline } from '@/lib/report-timeline';
+import { eventKeywordSeed } from '@/lib/event-query';
 import { normalizeReaderArticle } from '@/lib/report-reading';
 import { normalizeEmphasisPhrases } from '@/lib/report-emphasis';
 import type { UsagePlan, UsageSource } from '@/lib/billing';
@@ -452,7 +454,7 @@ function normalizeReport(params: {
 
 function buildSearchContext(sources: Awaited<ReturnType<typeof searchWeb>>): string {
   return sources
-    .map((source, index) => `${index + 1}. ${source.title}\n搜索服务：${source.provider || 'unknown'}\n链接：${source.url}${source.snippet ? `\n依据摘录：${source.snippet}` : ''}\n核验使用要求：只能支持与该来源标题、链接和摘录直接相关的判断；无法直接支持的判断必须写“暂无法核验”。`)
+    .map((source, index) => `${index + 1}. ${source.title}\n搜索服务：${source.provider || 'unknown'}\n链接：${source.url}${source.publishedAt ? `\n来源发布时间：${source.publishedAt}` : ''}${source.snippet ? `\n依据摘录：${source.snippet}` : ''}\n核验使用要求：只能支持与该来源标题、链接和摘录直接相关的判断；无法直接支持的判断必须写“暂无法核验”。`)
     .join('\n\n');
 }
 
@@ -509,22 +511,29 @@ function buildSearchOptions(params: {
   return { provider: 'free', locale: params.reportLanguage };
 }
 
+function eventTimelineQuery(title: string, reportLanguage: ReportLanguage) {
+  const event = eventKeywordSeed(title).replace(/https?:\/\/\S+|\S+@\S+/g, '').trim();
+  if (!event) return '';
+  return event + (reportLanguage.startsWith('zh-') ? ' 事件经过 官方通报 最新进展' : ' event timeline official response latest developments');
+}
+
 async function buildDeepSearchGroups(base: { title?: string; source?: string; content: string; reportLanguage: ReportLanguage }, searchOptions: WebSearchOptions) {
   const core = [base.title, base.source].filter(Boolean).join(' ');
   const contentHint = base.content.slice(0, 180).replace(/\s+/g, ' ');
+  const timelineQuery = eventTimelineQuery(base.title || '', base.reportLanguage);
   const queries = !base.reportLanguage.startsWith('zh-')
     ? [
         `${core} primary sources official data policy documents ${contentHint}`,
         `${core} independent reporting background data context ${contentHint}`,
-        `${core} stakeholders accountability benefits costs ${contentHint}`,
+        timelineQuery,
       ]
     : [
         `${core} 原始材料 官方数据 政策 原文 ${contentHint}`,
         `${core} 多方报道 背景 数据 争议 ${contentHint}`,
-        `${core} 相关主体 责任 利益 成本 ${contentHint}`,
+        timelineQuery,
       ];
 
-  return Promise.all(queries.map(async (query) => searchWeb(query.slice(0, 260), 3, searchOptions)));
+  return Promise.all(queries.filter(Boolean).map((query) => searchWeb(query.slice(0, 260), 3, searchOptions)));
 }
 
 function modelErrorMessage({ status, errorCode }: ModelInvocationResult, usageSource: UsageSource) {
@@ -649,6 +658,7 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
       && Boolean(configuredAdminBaseURL)
       && modelConfig.baseURL.replace(/\/$/, '') === configuredAdminBaseURL!.replace(/\/$/, '');
     const configuredSearchMode = effectiveSearchMode(selectedPlatformSnapshot?.searchMode || 'platform');
+    const nativeSearchEnabled = usagePlan.source === 'platform' && configuredSearchMode === 'native';
     const agentSearchEnabled = usagePlan.source === 'platform'
       ? configuredSearchMode === 'agent'
       : customWebResearchEnabled();
@@ -667,10 +677,16 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
     const webResearch = agentSearchEnabled ? new WebResearchSession({ searchOptions }) : undefined;
     const searchQuery = [title, source, truncatedContent.slice(0, 120)].filter(Boolean).join(' ').slice(0, 240);
     const factCheckSources = searchQuery && !agentSearchEnabled ? await searchWeb(searchQuery, 5, searchOptions) : [];
-    const deepSources = actualAnalysisMode === 'deep' && !agentSearchEnabled
+    const deepSources = actualAnalysisMode === 'deep' && !agentSearchEnabled && !nativeSearchEnabled && searchOptions.provider !== 'none'
       ? (await buildDeepSearchGroups({ title, source, content: truncatedContent, reportLanguage: actualReportLanguage }, searchOptions)).flat()
       : [];
-    const allSearchSources = [...factCheckSources, ...deepSources];
+    // Native citations can contain just URLs. Fetch public snippets so a
+    // timeline can cite text the application actually received.
+    const nativeTimelineQuery = nativeSearchEnabled ? eventTimelineQuery(title || '', actualReportLanguage) : '';
+    const nativeTimelineSources = nativeTimelineQuery
+      ? await searchWeb(nativeTimelineQuery, 5, { provider: 'free', locale: actualReportLanguage, onRequest: searchOptions.onRequest })
+      : [];
+    const allSearchSources = [...factCheckSources, ...deepSources, ...nativeTimelineSources];
     let webSearchContext = buildSearchContext(allSearchSources);
     const platformSearchRequestCount = agentSearchEnabled || searchOptions.provider === 'none' || !searchQuery
       ? 0
@@ -765,7 +781,6 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
       }, {});
       return result;
     };
-    const nativeSearchEnabled = usagePlan.source === 'platform' && configuredSearchMode === 'native';
     const primaryTimeout = Math.min(getAnalysisTimeoutMs(process.env.GUANYU_LLM_TIMEOUT_MS), modelDeadline - Date.now() - 35_000);
     let llmResult = await invoke(system, userPrompt, { timeoutMs: primaryTimeout, nativeSearch: nativeSearchEnabled });
     let validation = checkAnalysisOutput(llmResult, truncatedContent);
@@ -837,6 +852,13 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
         isPublic: actualIsPublic,
       },
     }) as any;
+
+    normalizedResult.eventTimeline = normalizeReportTimeline(
+      parsedJSON.eventTimeline,
+      allSearchSources.filter(source => normalizeSourceUrl(source.url) !== normalizeSourceUrl(promptInput.sourceUrl)),
+      createdAt,
+      nativeSearchEnabled || searchOptions.provider !== 'none',
+    );
 
     normalizedResult.generationMeta = {
       usedCompactFallback: usedFallbackPrompt,

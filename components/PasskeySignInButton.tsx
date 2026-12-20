@@ -2,6 +2,7 @@
 
 import { useUiLanguage } from '@/components/LanguageProvider';
 import { Button, type ButtonVariant } from '@/components/ui/controls';
+import { startAuthentication } from '@simplewebauthn/browser';
 import { Fingerprint } from 'lucide-react';
 import { useState, useSyncExternalStore } from 'react';
 
@@ -31,7 +32,6 @@ export default function PasskeySignInButton({ returnHome, disabled, variant = 'p
     onBusyChange?.(true);
     setFailed(false);
     try {
-      const { startAuthentication } = await import('@simplewebauthn/browser');
       const optionsJSON = await post('/api/passkeys/options', { mode: 'login' });
       const assertion = await startAuthentication({ optionsJSON });
       const { url } = await post('/api/passkeys/verify', { mode: 'login', response: assertion });

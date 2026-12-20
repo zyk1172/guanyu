@@ -51,9 +51,6 @@ export default function AccessPanel({ returnHome, initialMode }: { returnHome: b
       <Link href="/" aria-label={text('返回首页', 'Home')}><Image src="/guanyu-icon.png" alt="观隅 Guanyu" width={44} height={44} className="mb-6 rounded-xl" priority /></Link>
       <h1 className="font-bold text-[var(--color-text)]">{text('登录观隅', 'Sign in to Guanyu')}</h1>
       <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-muted)]">{text('新用户可以先', 'New to Guanyu? ')}<Link href={returnHome ? '/register?callbackUrl=/' : '/register'} className="text-[var(--color-link)] underline">{text('创建账号', 'Create an account')}</Link>{text('。', '.')}</p>
-      <div className="empty:hidden mt-6">
-        <PasskeySignInButton returnHome={returnHome} disabled={busy} onBusyChange={setBusy} />
-      </div>
       <form className="mt-5 space-y-4" onSubmit={event => { event.preventDefault(); void submit(); }}>
         <label className="ui-label block">{text('邮箱', 'Email')}<Input autoComplete="email" type="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} disabled={busy || Boolean(sentTo)} className="mt-2 w-full" placeholder="you@example.com" /></label>
         {mode === 'email' && sentTo && <>
@@ -66,8 +63,11 @@ export default function AccessPanel({ returnHome, initialMode }: { returnHome: b
         {message && <p role="status" className="text-sm text-[var(--color-primary)]">{message}</p>}
         <Button variant="primary" type="submit" disabled={busy} className="w-full"><Mail size={18} aria-hidden="true" />{busy ? text('处理中…', 'Please wait…') : mode === 'password' ? text('登录', 'Sign in') : sentTo ? text('验证并进入', 'Verify and continue') : text('获取验证码', 'Send email code')}<ArrowRight size={16} aria-hidden="true" /></Button>
       </form>
-      <div className="mt-5 flex flex-wrap justify-between gap-3 text-xs text-[var(--color-link)]">
-        <Button variant="ghost" type="button" disabled={busy} onClick={() => { setMode(mode === 'email' ? 'password' : 'email'); setSentTo(''); setError(''); setMessage(''); }}>{mode === 'email' ? text('已有密码？使用密码登录', 'Have a password? Sign in with it') : text('使用邮箱验证码', 'Use an email code')}</Button>
+      <div className="mt-4 empty:hidden">
+        <PasskeySignInButton variant="secondary" returnHome={returnHome} disabled={busy} onBusyChange={setBusy} />
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm text-[var(--color-link)]">
+        <Button variant="ghost" type="button" disabled={busy} onClick={() => { setMode(mode === 'email' ? 'password' : 'email'); setSentTo(''); setPassword(''); setCode(''); setError(''); setMessage(''); }}>{mode === 'email' ? text('使用密码登录', 'Sign in with a password') : text('使用邮箱验证码登录', 'Sign in with an email code')}</Button>
         {mode === 'password' && <Link href="/forgot-password">{text('忘记密码', 'Forgot password')}</Link>}
       </div>
       <div className="mt-6 border-t border-[var(--color-border)] pt-4 text-xs leading-relaxed text-[var(--color-text-muted)]"><Link href="/demo" className="text-[var(--color-link)] underline">{text('先看示例报告', 'Explore a sample report')}</Link>{text('，无需登录。', ', no sign-in needed.')}</div>
