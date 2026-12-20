@@ -7,8 +7,9 @@ import { verifyStepUp } from '@/lib/step-up';
 import { z } from 'zod';
 
 export class AccessError extends Error {
-  constructor(message: string, public status = 400) { super(message); }
+  constructor(message: string, public status = 400, public code?: string) { super(message); }
 }
+export const RECENT_AUTH_MS = 5 * 60_000;
 export const emailSchema = z.string().trim().toLowerCase().max(254).email();
 export function guardAccountRequest(request: Request) {
   try { assertSameOrigin(request); assertSecureAccountTransport(request); }
@@ -25,9 +26,13 @@ export async function readAccessJson(request: Request) {
   try { return JSON.parse(text); } catch { throw new AccessError('请求格式不正确。'); }
 }
 export async function requireRecentAuth(user: CurrentUser, input: { password?: string; emailCode?: string }) {
-  if (user.authTime && user.authTime <= Date.now() && Date.now() - user.authTime < 5 * 60_000) return;
-  if (await verifyStepUp(user.id, input)) return;
-  throw new AccessError('请填写当前密码或当前邮箱验证码，确认是你本人操作。', 403);
+  if (user.authTime && user.authTime <= Date.now() && Date.now() - user.authTime < RECENT_AUTH_MS) return;
+  if ((input.password || input.emailCode) && await verifyStepUp(user.id, input)) return;
+  throw new AccessError(
+    input.password || input.emailCode ? '身份验证失败，请检查凭据后重试。' : '请先验证身份，再继续此操作。',
+    403,
+    input.password || input.emailCode ? 'IDENTITY_VERIFICATION_FAILED' : 'RECENT_AUTH_REQUIRED',
+  );
 }
 type AccessAttempt = { scope: string; key: string; limit: number; windowMs: number; exhaustedMessage?: string };
 
@@ -54,7 +59,7 @@ export async function reserveAccessAttempts(attempts: AccessAttempt[]) {
   });
 }
 export function accessError(error: unknown) {
-  if (error instanceof AccessError) return NextResponse.json({ error: error.message }, { status: error.status });
+  if (error instanceof AccessError) return NextResponse.json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, { status: error.status });
   if (error instanceof z.ZodError) return NextResponse.json({ error: '请检查填写内容的格式和长度。' }, { status: 400 });
   console.error('[account-access]', error instanceof Error ? error.name : 'unknown');
   return NextResponse.json({ error: '操作失败，请稍后重试。' }, { status: 500 });

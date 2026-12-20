@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evidenceUrl, normalizeEvidenceReferences } from '../lib/report-evidence';
+import { normalizeReportTimeline } from '../lib/report-timeline';
 import { ownerAuditDto, publicAuditDto } from '../lib/audit-dto';
 import { buildReportExport, renderMarkdownExport } from '../lib/report-export-content';
 import { buildReportReading, normalizeReaderArticle } from '../lib/report-reading';
@@ -127,4 +128,33 @@ test('public reading serves the story and source links without the hidden origin
     auditResultJson: JSON.stringify({ meta: { source_url: 'https://publisher.example/archived' } }),
   });
   assert.equal(buildReportReading(JSON.parse(legacy.auditResultJson), legacy).originalUrl, undefined);
+});
+test('event timeline keeps only dated events with excerpts from observed public sources', () => {
+  const links = ['https://example.com/report', 'https://example.com/notice'];
+  const observed = [
+    { url: links[0], title: 'Report', snippet: 'The investigation opened in December.' },
+    { url: links[0], title: 'Report', snippet: 'Different excerpt from an overlapping search.' },
+    { url: links[1], title: 'Notice', snippet: 'The department issued its notice on December 19.', publishedAt: '2026-12-19T01:00:00Z' },
+  ];
+  const entry = (date: string, url: string, evidenceQuote: string) => ({
+    date, title: 'Investigation update', summary: 'The investigation was announced.', status: 'reported',
+    sources: [{ url, evidenceQuote }],
+  });
+  const asOf = '2026-12-20T00:00:00Z';
+  const result = normalizeReportTimeline([
+    entry('2026-12-19', links[1], observed[2].snippet),
+    entry('2026-12', links[0], observed[0].snippet),
+    entry('2026-12-02', 'https://example.com/unobserved', observed[0].snippet),
+    entry('2026-12-03', links[0], 'This statement was never present in the excerpt.'),
+    entry('2026-11-31', links[0], observed[0].snippet),
+    entry('2026-12-25', links[1], observed[2].snippet),
+  ], observed, asOf, true);
+
+  assert.equal(result?.status, 'available');
+  assert.deepEqual(result?.entries.map(item => item.date), ['2026-12', '2026-12-19']);
+  assert.deepEqual(result?.entries[1].sources, [{ url: links[1], title: 'Notice', publishedAt: '2026-12-19' }]);
+  assert.doesNotMatch(JSON.stringify(result), /evidenceQuote/);
+  assert.equal(normalizeReportTimeline([], [], asOf, false)?.status, 'unavailable');
+  assert.equal(normalizeReportTimeline([], [], asOf, true)?.status, 'insufficient');
+  assert.equal(normalizeReportTimeline(null, observed, asOf, true), undefined);
 });

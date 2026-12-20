@@ -12,7 +12,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { after, NextRequest } from 'next/server';
+import { NextRequest } from 'next/server';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
 
@@ -40,14 +40,7 @@ async function loadAudit(id: string) {
   } catch (error) {
     console.error('Reserve audit view count failed:', id, error);
   }
-  if (shouldCountView) after(async () => {
-    try {
-      await prisma.audit.update({ where: { id }, data: { viewCount: { increment: 1 }, heatScore: { increment: 1 } } });
-      await invalidateAuditCaches();
-    } catch (error) {
-      console.error('Increment audit view count failed:', id, error);
-    }
-  });
+  if (shouldCountView) await invalidateAuditCaches();
 
   const canManage = currentAudit.userId === userId || isSuperAdmin;
   const dto = withHistoricalAuditModelName(auditDtoForAccess(currentAudit, canManage, isSuperAdmin));

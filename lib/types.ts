@@ -426,6 +426,7 @@ export interface OnlineVerification {
 
 export interface QuickAnalysisResult {
   reportType: 'quick';
+  eventTimeline?: import('./report-timeline').ReportTimeline;
   methodology: '观隅九镜审读法';
   meta: NormalizedReportMeta;
   originalReading: string;
@@ -451,6 +452,7 @@ export interface QuickAnalysisResult {
 
 export interface DeepAnalysisResult {
   reportType: 'deep';
+  eventTimeline?: import('./report-timeline').ReportTimeline;
   methodology: '观隅九镜审读法';
   meta: NormalizedReportMeta;
   generationScope: string;

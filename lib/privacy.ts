@@ -241,6 +241,7 @@ export async function runPrivacyCleanup() {
   const emails = await anonymizeExpiredEmailDeliveries(retentionDays);
   const jobs = await cleanupExpiredAuditJobInputs();
   const now = new Date();
+  await prisma.auditPublicView.deleteMany({ where: { createdAt: { lt: new Date(now.getTime() - 7 * 86400_000) } } });
   const verificationCodes = await prisma.verificationCode.deleteMany({
     where: {
       OR: [

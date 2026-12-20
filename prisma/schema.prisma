@@ -195,10 +195,21 @@ model Audit {
   discussionMessages            ReportDiscussionMessage[]
   exportArtifacts               ExportArtifact[]
   followups                     ReportFollowup[]
+  publicViews                   AuditPublicView[]
 
   @@index([userId])
   @@index([heatScore])
   @@index([createdAt])
+}
+
+model AuditPublicView {
+  id        BigInt   @id @default(autoincrement())
+  auditId   String
+  audit     Audit    @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([createdAt, auditId])
+  @@index([auditId])
 }
 
 model AuditJob {

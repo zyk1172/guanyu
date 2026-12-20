@@ -1,5 +1,7 @@
 'use client';
 
+import ReportEventTimeline from '@/components/ReportEventTimeline';
+
 import { readCompletionArticle } from '@/lib/ai-completion-core.mjs';
 import { reportFilename } from '@/lib/report-filename.mjs';
 import { Button, ButtonLink, Input, Panel } from '@/components/ui/controls';
@@ -973,6 +975,7 @@ export default function AnalysisResultView({ result: rawResult, reading, reportA
           <ReportEmphasisContext.Provider value={isDeep(result) ? result.emphasisPhrases || [] : []}>
           <div className="space-y-4 sm:space-y-5">
             <ReportBrief reading={reading} language={reportLanguage} />
+            {result.eventTimeline && <ReportEventTimeline timeline={result.eventTimeline} language={reportLanguage} />}
             {auditId && <ButtonLink variant="secondary" href="#report-followup">{getReportText('readerFollowup', reportLanguage)}</ButtonLink>}
             {relatedCoverage}
             <details ref={fullReport} id="report-complete-review" data-reading-section={fullReviewLabel} className="workspace-disclosure" suppressHydrationWarning>

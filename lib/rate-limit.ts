@@ -257,6 +257,12 @@ export async function reserveAuditViewCount(actor: string, auditId: string) {
         expiresAt: new Date(Date.now() + AUDIT_VIEW_WINDOW_MS),
       },
     });
+    const audit = await tx.audit.update({
+      where: { id: auditId },
+      data: { viewCount: { increment: 1 }, heatScore: { increment: 1 } },
+      select: { isPublic: true },
+    });
+    if (audit.isPublic) await tx.auditPublicView.create({ data: { auditId, createdAt: now } });
     return true;
   });
 }

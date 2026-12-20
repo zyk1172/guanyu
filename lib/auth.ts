@@ -43,6 +43,7 @@ export const authOptions: NextAuthOptions = {
       if (user) {
         token.id = user.id;
         token.sessionVersion = (user as any).sessionVersion;
+        token.authTime = Date.now();
       }
       return token;
     },

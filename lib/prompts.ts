@@ -216,6 +216,15 @@ const DEEP_SCHEMA = `{
     "pendingLeads": [],
     "unableToConfirm": []
   },
+  "eventTimeline": [
+    {
+      "date": "YYYY-MM-DD 或 YYYY-MM",
+      "title": "可独立读懂的事件节点",
+      "summary": "发生了什么及其后续，明确陈述是谁报告或通报的",
+      "status": "reported | official | disputed",
+      "sources": [{ "url": "实际检索链接", "evidenceQuote": "逐字摘录对应材料，至少 8 字符" }]
+    }
+  ],
   "riskNotice": "说明不确定性来自哪些证据缺口、会影响哪类判断，以及下一步应如何核验。",
   "readerArticle": {
     "headline": "用一个具体发现写标题，沿用材料中的事实和限定条件",
@@ -281,6 +290,7 @@ ${reportLanguageInstruction(reportLanguage)}
 ${newsInfo.focus ? `【用户关注点】${newsInfo.focus}` : '【用户关注点】无'}
 ${cleanupInstruction}
 【外部核验要求】只有与实际检索来源和逐字摘录直接对应的判断才能使用 externally_verified。每条 verifiedSources 记录填写 title、url、relevance、verificationStatus 和 evidenceQuote（逐字摘录自该链接对应的检索材料，至少 8 个字符）。在对应 keyFindings.sourceUrls 引用同一链接。缺少对应材料或逐字依据时标为背景或待核验。
+【事件脉络】有检索工具时主动查找同一地点、主体和事件的早期报道、关键变化、正式回应与截至本次检索能确认的进展。只写实际检索材料能支撑的节点，每个节点的 sources 引用对应链接和逐字摘录，保留媒体、当事人或机关的归属。按事件发生时间填写 date，月份确定但日期不明时用 YYYY-MM。不要把文章发布时间当成所述事件发生时间。发布通报本身可作为一个事件。来源冲突要交代分歧并引用不同来源。给出最多 8 个节点，无可靠材料返回 []。题材并非具体事件时返回 null。
 ${hasWeb ? `\n【联网搜索线索】\n${newsInfo.webSearchContext}` : ''}
 
 【新闻正文】
