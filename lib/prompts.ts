@@ -48,7 +48,7 @@ E：高推测、缺乏直接证据、仅作为待验证假设。
 四、核验状态代码
 source_supported：原文支持，只代表新闻原文明确出现，不等于外部已核验。
 externally_verified：外部已核验，必须有外部来源或联网结果支持。
-partially_supported：部分支持，有间接材料或背景材料但不足以完全确认。
+partially_supported：部分支持，有可核对的材料直接支持该陈述的一部分，并明确指出支持范围。
 pending_verification：待核验，目前只是合理问题或待查线索。
 unable_to_verify：暂无法确认，当前材料不足。
 
@@ -290,6 +290,7 @@ ${reportLanguageInstruction(reportLanguage)}
 ${newsInfo.focus ? `【用户关注点】${newsInfo.focus}` : '【用户关注点】无'}
 ${cleanupInstruction}
 【外部核验要求】只有与实际检索来源和逐字摘录直接对应的判断才能使用 externally_verified。每条 verifiedSources 记录填写 title、url、relevance、verificationStatus 和 evidenceQuote（逐字摘录自该链接对应的检索材料，至少 8 个字符）。在对应 keyFindings.sourceUrls 引用同一链接。缺少对应材料或逐字依据时标为背景或待核验。
+搜索时使用原文里的具体主体、地点和事件关键词，优先找原始报道与通报。逐条核对检索条目是否在说本次事件或解释与本次事件有关的具体制度。排除仅同名、泛相关或无关条目。backgroundSources 和 pendingLeads 可为空，无关结果不得出现在任何来源数组，即使没有其他可用结果。背景材料与线索不能给具体说法判为“部分支持”。
 【事件脉络】有检索工具时主动查找同一地点、主体和事件的早期报道、关键变化、正式回应与截至本次检索能确认的进展。只写实际检索材料能支撑的节点，每个节点的 sources 引用对应链接和逐字摘录，保留媒体、当事人或机关的归属。按事件发生时间填写 date，月份确定但日期不明时用 YYYY-MM。不要把文章发布时间当成所述事件发生时间。发布通报本身可作为一个事件。来源冲突要交代分歧并引用不同来源。给出最多 8 个节点，无可靠材料返回 []。题材并非具体事件时返回 null。
 ${hasWeb ? `\n【联网搜索线索】\n${newsInfo.webSearchContext}` : ''}
 

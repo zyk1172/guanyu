@@ -17,7 +17,7 @@ async function main() {
     const send = (data: unknown, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(data)); };
     if (url.pathname === '/search') {
       searching++; queries.push(url.searchParams.get('q') || '');
-      return send({ results: [{ title: '本地虚构测试来源', url: 'https://evidence.fixture.invalid/event', content: '【虚构测试摘要】来源为本地夹具，不能用于判断真实新闻。' }] });
+      return send({ results: [{ title: '皇马与姆巴佩｜虚构测试来源', url: 'https://evidence.fixture.invalid/event', content: '【虚构测试摘要】来源为本地夹具，不能用于判断真实新闻。' }] });
     }
     let body = ''; for await (const chunk of request) body += chunk;
     payloads.push(body);

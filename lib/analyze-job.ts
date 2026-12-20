@@ -12,7 +12,7 @@ import { normalizeReportLanguage, type ReportLanguage } from '@/lib/types';
 import { buildUsagePlan, getUsageSource } from '@/lib/billing';
 import { operationCostCents } from '@/lib/platform-model-core.mjs';
 import { encodePlatformModelSnapshot, platformModelSnapshot, resolvePlatformModel } from '@/lib/platform-models';
-import { assertArticleText } from '@/lib/article-input';
+import { articleFromGuanyuExport, assertArticleText } from '@/lib/article-input';
 
 const MAX_NEWS_CONTENT_LENGTH = 30_000;
 const JOB_LEASE_MS = 6 * 60 * 1000;
@@ -39,12 +39,14 @@ function normalizeSourceUrl(value: unknown) {
 }
 
 export function normalizeAnalyzeJobInput(input: Partial<AnalyzeJobInput>) {
+  const body = String(input.content || '');
+  const extracted = articleFromGuanyuExport(body);
   return {
-    title: String(input.title || '').trim().slice(0, 180),
+    title: (extracted?.title || String(input.title || '')).trim().slice(0, 180),
     source: String(input.source || '').trim().slice(0, 180),
-    content: String(input.content || '').trim().slice(0, MAX_NEWS_CONTENT_LENGTH),
+    content: (extracted?.content || body).trim().slice(0, MAX_NEWS_CONTENT_LENGTH),
     focus: String(input.focus || '').trim().slice(0, 1000),
-    sourceUrl: normalizeSourceUrl(input.sourceUrl),
+    sourceUrl: normalizeSourceUrl(input.sourceUrl) || normalizeSourceUrl(extracted?.url),
     ...(typeof input.reportLanguage === 'string'
       ? { reportLanguage: normalizeReportLanguage(input.reportLanguage) }
       : {}),

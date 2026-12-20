@@ -1,15 +1,24 @@
 import { normalizeReaderArticle } from './report-reading';
+import { filterSavedOnlineSources } from './report-source-relevance';
 
 const PRIVATE_SOURCE_FIELDS = new Set(['originalQuote', 'original_quote', 'sourceUrl', 'source_url']);
 
 function publicReportJson(audit: any) {
   try {
-    const report = JSON.parse(audit.auditResultJson);
+    const parsed = JSON.parse(audit.auditResultJson);
+    const report = parsed && typeof parsed === 'object' ? filterSavedOnlineSources(parsed, audit) : parsed;
     if (!audit.isSourcePublic && report?.readerArticle) {
       report.readerArticle = normalizeReaderArticle(report.readerArticle, report, audit.originalContent ?? '');
     }
     return JSON.stringify(report, (key, value) => key === 'relatedCoverage' || (!audit.isSourcePublic && PRIVATE_SOURCE_FIELDS.has(key)) ? undefined : value);
   } catch { return 'null'; }
+}
+
+function privateReportJson(audit: any) {
+  try {
+    const report = JSON.parse(audit.auditResultJson);
+    return report && typeof report === 'object' ? JSON.stringify(filterSavedOnlineSources(report, audit)) : audit.auditResultJson;
+  } catch { return audit.auditResultJson; }
 }
 
 export function publicAuditDto(audit: any) {
@@ -54,7 +63,7 @@ export function ownerAuditDto(audit: any) {
   return {
     ...publicAuditDto(audit),
     originalContent: audit.originalContent,
-    auditResultJson: audit.auditResultJson,
+    auditResultJson: privateReportJson(audit),
     focus: audit.focus,
     completionMarkdown: audit.completionMarkdown,
     completionGeneratedAt: audit.completionGeneratedAt,
@@ -63,7 +72,7 @@ export function ownerAuditDto(audit: any) {
 }
 
 export function adminAuditDto(audit: any) {
-  return { ...audit };
+  return { ...audit, auditResultJson: privateReportJson(audit) };
 }
 
 export function auditDtoForAccess(audit: any, canManage: boolean, isSuperAdmin: boolean) {

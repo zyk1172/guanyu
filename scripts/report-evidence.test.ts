@@ -2,10 +2,47 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evidenceUrl, normalizeEvidenceReferences } from '../lib/report-evidence';
 import { normalizeReportTimeline } from '../lib/report-timeline';
+import { articleFromGuanyuExport } from '../lib/article-input';
+import { articleSearchKeywords, articleSourceRelevance } from '../lib/report-source-relevance';
 import { ownerAuditDto, publicAuditDto } from '../lib/audit-dto';
 import { buildReportExport, renderMarkdownExport } from '../lib/report-export-content';
 import { buildReportReading, normalizeReaderArticle } from '../lib/report-reading';
 import { hasUnexpectedReportProse } from '../lib/report-language-core.mjs';
+
+test('Guanyu Markdown reuses the original article and never treats obsolete references as evidence', () => {
+  const title = '谁给病猪盖上了合格章';
+  const originalContent = [
+    title, '2026-12-16 09:34',
+    '哈尔滨市联合调查组通报，已对涉事生猪屠宰厂开展调查。评论讨论病猪屠宰与肉品检疫，追问病猪及屠宰产品流向。',
+    '文章另提到哈尔滨的合格证和涉事屠宰厂的监管记录。',
+  ].join('\n');
+  const oldLinks = [
+    { title: '翻译工具汇总', url: 'https://forum.example/translation', note: '支持文本和图片翻译', verificationStatus: 'partially_supported' },
+    { title: '魔兽世界法师的食谱', url: 'https://games.example/guide', note: '相关职业装备获取方法', verificationStatus: 'partially_supported' },
+  ];
+  const official = { title: '哈尔滨通报宰销濒死猪肉事件', url: 'https://news.example/notice', note: '哈尔滨市联合调查组通报已控制相关责任人。' };
+  const exported = [
+    '# 旧审读标题', '## 参考来源', ...oldLinks.map(link => link.title),
+    '观隅 · v1 · 2026年12月20日 · 观隅九镜审读法', '## 17. 附录：新闻原文', originalContent,
+  ].join('\n\n');
+  const imported = articleFromGuanyuExport(exported);
+  assert.equal(imported?.content, originalContent);
+  assert.equal(imported?.title, title);
+  assert.match(articleSearchKeywords(title, originalContent), /哈尔滨/);
+  const relevant = articleSourceRelevance(title, exported);
+  assert.ok(relevant(official.title + official.note));
+  assert.ok(oldLinks.every(link => !relevant(link.title + link.note)));
+
+  const stale = { title, originalContent, auditResultJson: JSON.stringify({
+    onlineVerification: { enabled: true, status: 'has_results', verifiedSources: [], backgroundSources: oldLinks, pendingLeads: [] },
+    keyFindings: [{ title: '虚构部分支持', sourceUrls: [oldLinks[0].url], verificationStatus: 'partially_supported' }],
+  }) };
+  const corrected = JSON.parse(ownerAuditDto(stale).auditResultJson);
+  assert.deepEqual(corrected.onlineVerification.backgroundSources, []);
+  assert.equal(corrected.onlineVerification.status, 'no_reliable_sources');
+  assert.equal(corrected.keyFindings[0].verificationStatus, 'pending_verification');
+  assert.ok(stale.auditResultJson.includes(oldLinks[0].url));
+});
 
 test('only exact article excerpts and supplied HTTP sources become evidence references', () => {
   const result = normalizeEvidenceReferences({ originalQuote: 'The survey covered 200 people.', sourceUrls: ['https://example.com/data#table', 'https://invented.example/claim', 'javascript:alert(1)'] }, 'Article: The survey covered\n200 people. Details follow.', [{ url: 'https://example.com/data' }]);
@@ -49,7 +86,7 @@ const articleReport = {
       retrievedAs: 'page', excerpt: 'Support among survey respondents was 60%.',
     }],
     backgroundSources: [{
-      url: 'https://evidence.example/lead', title: 'A search result',
+      url: 'https://evidence.example/lead', title: 'Survey results in search',
       retrievedAs: 'search', excerpt: 'An unconfirmed snippet.',
     }],
   },

@@ -23,7 +23,6 @@ import { invokeModel, type ModelInvocationResult, type RuntimeUsage } from '@/li
 import { recordModelUsage } from '@/lib/model-usage';
 import { normalizeEvidenceReferences } from '@/lib/report-evidence';
 import { normalizeReportTimeline } from '@/lib/report-timeline';
-import { eventKeywordSeed } from '@/lib/event-query';
 import { normalizeReaderArticle } from '@/lib/report-reading';
 import { normalizeEmphasisPhrases } from '@/lib/report-emphasis';
 import type { UsagePlan, UsageSource } from '@/lib/billing';
@@ -41,7 +40,8 @@ import type {
 } from '@/lib/types';
 import { AppError, toClientError } from '@/lib/app-error';
 import { checkAnalysisOutput } from '@/lib/analysis-output';
-import { assertArticleText } from '@/lib/article-input';
+import { articleFromGuanyuExport, assertArticleText } from '@/lib/article-input';
+import { articleSearchKeywords, articleSourceRelevance } from '@/lib/report-source-relevance';
 
 const MAX_NEWS_CONTENT_LENGTH = 30000;
 const EMPTY_ONLINE_TITLES = new Set(['相关背景来源', '待核验线索', '来源标题', '未提供', '暂无']);
@@ -176,51 +176,49 @@ export function normalizeSourceUrl(value: unknown) {
   }
 }
 
-export function normalizeOnlineVerification(parsed: any, factCheckSources: Awaited<ReturnType<typeof searchWeb>>, reportLanguage: ReportLanguage) {
+export function normalizeOnlineVerification(parsed: any, factCheckSources: Awaited<ReturnType<typeof searchWeb>>, reportLanguage: ReportLanguage, searchEnabled?: boolean) {
   const existing = parsed?.onlineVerification || parsed?.web_verification || {};
   const observedSources = new Map(factCheckSources.flatMap(source => {
     const url = normalizeSourceUrl(source?.url);
     return url ? [[url, source] as const] : [];
   }));
-  const observedSourceUrls = new Set(observedSources.keys());
-  const hasExternalResults = observedSourceUrls.size > 0;
+  const hasExternalResults = observedSources.size > 0;
+  const findings = asArray(parsed?.keyFindings || parsed?.key_findings).slice(0, 3);
   const noReliableSourcesMessage = !reportLanguage.startsWith('zh-')
     ? 'No reliable source was found for external verification.'
     : '未找到可用于外部核验的可靠来源。';
-  const sourceFromSearch = (source: any, allowExternalVerification = false) => {
-    const candidateUrl = normalizeSourceUrl(source?.url);
-    const observed = observedSources.get(candidateUrl);
-    const title = String(observed?.title || source?.title || '').trim();
-    const url = observed ? candidateUrl : '';
-    const sourcePage = observed ? /^#page=([1-9]\d{0,5})$/u.exec(new URL(observed.url).hash)?.[1] : undefined;
-    const retrievedAs = observed ? (observed.provider === 'webpage' ? 'page' : 'search') : undefined;
-    const relevance = String(source?.relevance || source?.snippet || source?.note || '').trim();
-    const note = String(source?.note || source?.snippet || '').trim();
-    const sourceType = String(source?.sourceType || source?.source_type || source?.provider || '相关来源').trim();
-    if (!url && (!title || EMPTY_ONLINE_TITLES.has(title)) && (!relevance || EMPTY_ONLINE_TEXT.has(relevance))) {
-      return null;
+  const seen = new Set<string>();
+  const sourceFromSearch = (source: any, verified = false) => {
+    const url = normalizeSourceUrl(source?.url);
+    const observed = observedSources.get(url);
+    if (!observed || seen.has(url)) return null;
+    const { originalQuote } = normalizeEvidenceReferences({ originalQuote: source.evidenceQuote }, observed.snippet || '', []);
+    if (verified) {
+      if (!originalQuote || normalizeVerificationStatus(source.verificationStatus || source.verification_status, true) !== 'externally_verified') return null;
+      const supportsFinding = findings.some(finding =>
+        asArray(finding?.sourceUrls || finding?.source_urls).some(link => normalizeSourceUrl(link) === url)
+        && articleSourceRelevance(String(finding?.title || ''), String(finding?.content || finding?.detail || ''))(originalQuote),
+      );
+      if (!supportsFinding) return null;
     }
-    if (EMPTY_ONLINE_TITLES.has(title) && (!relevance || EMPTY_ONLINE_TEXT.has(relevance))) {
-      return null;
-    }
+    const retrievedAs = observed.provider === 'webpage' ? 'page' as const : 'search' as const;
+    const sourcePage = /^#page=([1-9]\d{0,5})$/u.exec(new URL(observed.url).hash)?.[1];
+    seen.add(url);
     return {
-      title: title || safeHostname(url),
+      title: observed.title?.trim() || safeHostname(url),
       url,
-      sourceType,
-      relevance,
-      verificationStatus: normalizeVerificationStatus(
-        source?.verificationStatus || source?.verification_status || 'partially_supported',
-        allowExternalVerification,
-      ),
-      evidenceGrade: normalizeEvidenceGrade(source?.evidenceGrade || source?.evidence_grade || 'C'),
-      note,
+      sourceType: String(source?.sourceType || source?.source_type || observed.provider || '相关来源'),
+      relevance: String(source?.relevance || '').trim(),
+      verificationStatus: verified ? 'externally_verified' as const : 'pending_verification' as const,
+      evidenceGrade: verified ? normalizeEvidenceGrade(source?.evidenceGrade || source?.evidence_grade || 'D') : 'D' as const,
+      note: originalQuote || observed.snippet || '',
       retrievedAs,
       sourcePage,
-      excerpt: retrievedAs === 'page' && allowExternalVerification ? note : undefined,
+      excerpt: retrievedAs === 'page' && verified ? originalQuote : undefined,
     };
   };
 
-  if (!existing?.enabled && !hasExternalResults) {
+  if (!(searchEnabled ?? (existing?.enabled || hasExternalResults))) {
     return {
       enabled: false,
       status: 'not_enabled' as const,
@@ -231,43 +229,12 @@ export function normalizeOnlineVerification(parsed: any, factCheckSources: Await
     };
   }
 
-  const verifiedSources = hasExternalResults
-    ? asArray(existing.verifiedSources || existing.verified_sources)
-      .flatMap((source) => {
-        const observed = observedSources.get(normalizeSourceUrl(source?.url));
-        if (!observed || normalizeVerificationStatus(source.verificationStatus || source.verification_status, true) !== 'externally_verified') return [];
-        const { originalQuote } = normalizeEvidenceReferences({ originalQuote: source.evidenceQuote }, observed.snippet || '', []);
-        if (!originalQuote) return [];
-        const reference = sourceFromSearch({ ...source, title: observed.title, note: originalQuote }, true);
-        return reference ? [reference] : [];
-      })
-    : [];
-  const modelBackgroundSources = asArray(existing.backgroundSources || existing.background_sources)
-    .filter((source) => observedSourceUrls.has(normalizeSourceUrl(source?.url)));
-  const backgroundSources = modelBackgroundSources.length > 0
-    ? modelBackgroundSources.map((source) => sourceFromSearch(source)).filter(Boolean)
-    : factCheckSources
-      .filter((source) => normalizeSourceUrl(source.url))
-      .slice(0, 5)
-      .map((source) => sourceFromSearch(source))
-      .filter(Boolean);
+  const verifiedSources = asArray(existing.verifiedSources || existing.verified_sources)
+    .map(source => sourceFromSearch(source, true)).filter(source => source !== null);
+  const backgroundSources = asArray(existing.backgroundSources || existing.background_sources)
+    .map(source => sourceFromSearch(source)).filter(source => source !== null);
   const pendingLeads = asArray(existing.pendingLeads || existing.leads_to_verify)
-    .map((source) => sourceFromSearch(source))
-    .filter(Boolean);
-  const displayedUrls = new Set([...verifiedSources, ...backgroundSources, ...pendingLeads]
-    .map(source => normalizeSourceUrl(source?.url)).filter(Boolean));
-  const keyFindings = asArray(parsed?.keyFindings || parsed?.key_findings).slice(0, 3);
-  for (const finding of keyFindings) {
-    const references = normalizeEvidenceReferences(finding, '', factCheckSources);
-    for (const link of references.sourceUrls) {
-      const key = normalizeSourceUrl(link);
-      const observed = observedSources.get(key);
-      if (!observed || displayedUrls.has(key)) continue;
-      const source = sourceFromSearch(observed);
-      if (source) pendingLeads.push(source);
-      displayedUrls.add(key);
-    }
-  }
+    .map(source => sourceFromSearch(source)).filter(source => source !== null);
   const unableToConfirm = asArray<string>(existing.unableToConfirm || existing.unconfirmed_items)
     .map((item) => formatUnconfirmedItem(item))
     .filter((item) => item && !EMPTY_ONLINE_TEXT.has(item) && !EMPTY_ONLINE_TITLES.has(item));
@@ -276,9 +243,9 @@ export function normalizeOnlineVerification(parsed: any, factCheckSources: Await
   return {
     enabled: true,
     status: hasAnyResult ? 'has_results' as const : 'no_reliable_sources' as const,
-    verifiedSources: verifiedSources as any[],
-    backgroundSources: backgroundSources as any[],
-    pendingLeads: pendingLeads as any[],
+    verifiedSources,
+    backgroundSources,
+    pendingLeads,
     unableToConfirm: unableToConfirm.length > 0 ? unableToConfirm : (hasAnyResult ? [] : [noReliableSourcesMessage]),
   };
 }
@@ -289,13 +256,14 @@ function normalizeReport(params: {
   mode: AnalysisMode;
   meta: any;
   factCheckSources: Awaited<ReturnType<typeof searchWeb>>;
+  searchEnabled: boolean;
 }): AnalysisResult {
   const { parsed, mode, meta, factCheckSources } = params;
   const reportLanguage = normalizeReportLanguage(meta.reportLanguage);
   const articleUrl = normalizeSourceUrl(meta.sourceUrl);
   const externalSources = factCheckSources.filter(source => normalizeSourceUrl(source.url) !== articleUrl);
-  const onlineVerification = normalizeOnlineVerification(parsed, externalSources, reportLanguage);
-  const verifiedUrls = new Set(onlineVerification.verifiedSources.map(source => normalizeSourceUrl(source.url)));
+  const onlineVerification = normalizeOnlineVerification(parsed, externalSources, reportLanguage, params.searchEnabled);
+  const accepted = [...onlineVerification.verifiedSources, ...onlineVerification.backgroundSources, ...onlineVerification.pendingLeads];
   const scores = getScores(parsed);
   const readingUtility = getReadingUtility(parsed);
   const timeAssessment = {
@@ -392,9 +360,16 @@ function normalizeReport(params: {
       cannotJudgeYet: stringArray(parsed.conclusionLayers?.cannotJudgeYet || parsed.conclusion_layers?.cannot_judge_yet, ['缺少原始材料、多方来源或当事方回应前，不宜形成确定结论。']),
     },
     keyFindings: asArray(parsed.keyFindings || parsed.key_findings).slice(0, 3).map((item, index) => {
-      const references = normalizeEvidenceReferences(item, params.originalContent, externalSources);
-      const hasVerifiedReference = references.sourceUrls.some(url => verifiedUrls.has(normalizeSourceUrl(url)));
-      return { ...normalizeJudgment(item, `关键发现 ${index + 1}`, hasVerifiedReference), ...references };
+      const references = normalizeEvidenceReferences(item, params.originalContent, accepted);
+      const relevantToFinding = articleSourceRelevance(String(item?.title || ''), String(item?.content || item?.detail || ''));
+      const hasVerifiedReference = onlineVerification.verifiedSources.some(source =>
+        references.sourceUrls.some(url => normalizeSourceUrl(url) === source.url) && relevantToFinding(source.note),
+      );
+      const finding = normalizeJudgment(item, `关键发现 ${index + 1}`, hasVerifiedReference);
+      if (finding.verificationStatus === 'partially_supported' && !hasVerifiedReference && !references.originalQuote) {
+        finding.verificationStatus = 'pending_verification';
+      }
+      return { ...finding, ...references };
     }),
     supportingEvidence: asArray(parsed.supportingEvidence || parsed.narrative_supporting_evidence).map((item: any) => ({
       content: String(item?.content || item?.detail || '当前材料不足，无法形成可靠判断。'),
@@ -511,25 +486,23 @@ function buildSearchOptions(params: {
   return { provider: 'free', locale: params.reportLanguage };
 }
 
-function eventTimelineQuery(title: string, reportLanguage: ReportLanguage) {
-  const event = eventKeywordSeed(title).replace(/https?:\/\/\S+|\S+@\S+/g, '').trim();
+function eventTimelineQuery(event: string, reportLanguage: ReportLanguage) {
   if (!event) return '';
   return event + (reportLanguage.startsWith('zh-') ? ' 事件经过 官方通报 最新进展' : ' event timeline official response latest developments');
 }
 
-async function buildDeepSearchGroups(base: { title?: string; source?: string; content: string; reportLanguage: ReportLanguage }, searchOptions: WebSearchOptions) {
-  const core = [base.title, base.source].filter(Boolean).join(' ');
-  const contentHint = base.content.slice(0, 180).replace(/\s+/g, ' ');
-  const timelineQuery = eventTimelineQuery(base.title || '', base.reportLanguage);
-  const queries = !base.reportLanguage.startsWith('zh-')
+async function buildDeepSearchGroups(core: string, language: ReportLanguage, searchOptions: WebSearchOptions) {
+  if (!core) return [];
+  const timelineQuery = eventTimelineQuery(core, language);
+  const queries = !language.startsWith('zh-')
     ? [
-        `${core} primary sources official data policy documents ${contentHint}`,
-        `${core} independent reporting background data context ${contentHint}`,
+        `${core} primary sources official data policy documents`,
+        `${core} independent reporting background data context`,
         timelineQuery,
       ]
     : [
-        `${core} 原始材料 官方数据 政策 原文 ${contentHint}`,
-        `${core} 多方报道 背景 数据 争议 ${contentHint}`,
+        `${core} 原始材料 官方数据 政策 原文`,
+        `${core} 多方报道 背景 数据 争议`,
         timelineQuery,
       ];
 
@@ -587,7 +560,11 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
       getOrCreateAppSetting(),
     ]);
 
-    const { title, source, content, focus, reportLanguage, sourceUrl } = body;
+    const { source, focus, reportLanguage } = body;
+    const imported = typeof body.content === 'string' ? articleFromGuanyuExport(body.content) : null;
+    const content = imported?.content || body.content;
+    const title = imported?.title || body.title;
+    const sourceUrl = body.sourceUrl || imported?.url;
     const internalJobId = String(executionContext.jobId || '').trim().slice(0, 120);
     const isInternalRequest = Boolean(internalJobId);
 
@@ -674,19 +651,21 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
       ? { provider: 'none' as const, locale: actualReportLanguage }
       : buildSearchOptions({ usageSource: usagePlan.source, userSettings, appSetting, reportLanguage: actualReportLanguage });
     searchOptions.onRequest = (provider) => { externalSearchCounts[provider] = (externalSearchCounts[provider] || 0) + 1; };
-    const webResearch = agentSearchEnabled ? new WebResearchSession({ searchOptions }) : undefined;
-    const searchQuery = [title, source, truncatedContent.slice(0, 120)].filter(Boolean).join(' ').slice(0, 240);
+    const sourceIsRelevant = articleSourceRelevance(title || '', truncatedContent);
+    const webResearch = agentSearchEnabled ? new WebResearchSession({ searchOptions, relevantToArticle: sourceIsRelevant }) : undefined;
+    const searchQuery = articleSearchKeywords(title || '', truncatedContent);
     const factCheckSources = searchQuery && !agentSearchEnabled ? await searchWeb(searchQuery, 5, searchOptions) : [];
     const deepSources = actualAnalysisMode === 'deep' && !agentSearchEnabled && !nativeSearchEnabled && searchOptions.provider !== 'none'
-      ? (await buildDeepSearchGroups({ title, source, content: truncatedContent, reportLanguage: actualReportLanguage }, searchOptions)).flat()
+      ? (await buildDeepSearchGroups(searchQuery, actualReportLanguage, searchOptions)).flat()
       : [];
     // Native citations can contain just URLs. Fetch public snippets so a
     // timeline can cite text the application actually received.
-    const nativeTimelineQuery = nativeSearchEnabled ? eventTimelineQuery(title || '', actualReportLanguage) : '';
+    const nativeTimelineQuery = nativeSearchEnabled ? eventTimelineQuery(searchQuery, actualReportLanguage) : '';
     const nativeTimelineSources = nativeTimelineQuery
       ? await searchWeb(nativeTimelineQuery, 5, { provider: 'free', locale: actualReportLanguage, onRequest: searchOptions.onRequest })
       : [];
-    const allSearchSources = [...factCheckSources, ...deepSources, ...nativeTimelineSources];
+    const allSearchSources = [...factCheckSources, ...deepSources, ...nativeTimelineSources]
+      .filter(item => sourceIsRelevant([item.title, item.snippet].join(' ')));
     let webSearchContext = buildSearchContext(allSearchSources);
     const platformSearchRequestCount = agentSearchEnabled || searchOptions.provider === 'none' || !searchQuery
       ? 0
@@ -765,6 +744,7 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
       // cumulative, whereas token usage is specific to each model invocation.
       if (webResearch) totalRuntimeUsage.webSearchRequests = webResearch.searchRequests;
       for (const sourceItem of result.sources) {
+        if (!sourceIsRelevant([sourceItem.title, sourceItem.snippet].join(' '))) continue;
         const existing = allSearchSources.find((item) => item.url === sourceItem.url);
         if (!existing) {
           allSearchSources.push({ title: sourceItem.title, url: sourceItem.url, snippet: sourceItem.snippet || '', provider: sourceItem.provider });
@@ -840,6 +820,7 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
       originalContent: sourceCleanup.content,
       mode: actualAnalysisMode,
       factCheckSources: allSearchSources,
+      searchEnabled: nativeSearchEnabled || searchOptions.provider !== 'none',
       meta: {
         title: title || '未命名新闻标题',
         source: source || '未知来源',

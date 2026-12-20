@@ -3,7 +3,7 @@ import { gzipSync, gunzipSync } from 'zlib';
 import { Prisma } from '@/lib/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { decryptSecret, encryptSecret } from '@/lib/secret';
-import { passkeyRelyingParty } from '@/lib/passkeys';
+import { configuredPasskeyRelyingParties } from '@/lib/passkeys';
 
 const FORMAT = 'GUANYU_OPERATIONS_BACKUP';
 const VERSION = 2;
@@ -23,6 +23,7 @@ export type OperationsBackupSnapshot = {
   counts: Record<string, number>;
   tables: BackupTables;
   passkeyRelyingParty?: { origin: string; rpID: string };
+  passkeyRelyingParties?: Array<{ origin: string; rpID: string }>;
   portableSecrets: {
     appSettings: Array<{ id: string; adminLlmApiKey?: string; adminTavilyApiKey?: string; adminSerperApiKey?: string; newsSearchDeepseekKey?: string }>;
     userSettings: Array<{ id: string; llmApiKey?: string; tavilyApiKey?: string; serperApiKey?: string; deepseekApiKey?: string }>;
@@ -159,11 +160,14 @@ export async function createOperationsBackup() {
     savedArticles: savedArticles as unknown as BackupRecord[],
     reportFollowups: reportFollowups as unknown as BackupRecord[],
   };
+  const passkeyRelyingParties = passkeys.length
+    ? [...configuredPasskeyRelyingParties().values()].map(({ origin, rpID }) => ({ origin, rpID }))
+    : [];
   const snapshot: OperationsBackupSnapshot = {
     format: FORMAT,
     version: VERSION,
     createdAt: new Date().toISOString(),
-    ...(passkeys.length ? { passkeyRelyingParty: passkeyRelyingParty() } : {}),
+    ...(passkeyRelyingParties.length ? { passkeyRelyingParty: passkeyRelyingParties[0], passkeyRelyingParties } : {}),
     notes: [
       '包含运营数据、密码哈希、点数流水、订单、报告、RSS、交流、导出存档和邮件投递记录。',
       '恢复会使旧会话失效，同一网站配置下保留通行密钥。未完成的预扣在恢复后按流水结算，已排队的通知不会重发。',
@@ -229,8 +233,9 @@ export async function restoreOperationsBackup(snapshot: OperationsBackupSnapshot
   const savedArticleRows = safeRows(snapshot.tables.savedArticles);
   const passkeyRows = safeRows(snapshot.tables.passkeys);
   if (passkeyRows.length) {
-    const current = passkeyRelyingParty();
-    if (snapshot.passkeyRelyingParty?.origin !== current.origin || snapshot.passkeyRelyingParty.rpID !== current.rpID) {
+    const current = configuredPasskeyRelyingParties();
+    const saved = snapshot.passkeyRelyingParties ?? (snapshot.passkeyRelyingParty ? [snapshot.passkeyRelyingParty] : []);
+    if (!Array.isArray(saved) || !saved.length || saved.some(rp => !rp || current.get(rp.origin)?.rpID !== rp.rpID || !rp.rpID)) {
       throw new Error('备份内通行密钥绑定的网站地址与当前部署不一致。');
     }
   }

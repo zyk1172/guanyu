@@ -3,7 +3,7 @@ import { verifyAuthenticationResponse, verifyRegistrationResponse, type Authenti
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { accessError, guardAccountRequest, readAccessJson, requireAccount, reserveAccessAttempt, AccessError } from '@/lib/access';
-import { assertPasskeyOrigin, clearPasskeyChallenge, consumePasskeyChallenge, passkeyRelyingParty, registrationOptions } from '@/lib/passkeys';
+import { clearPasskeyChallenge, consumePasskeyChallenge, passkeyRelyingParty, registrationOptions } from '@/lib/passkeys';
 import { requireClientIp } from '@/lib/rate-limit';
 import { setSessionCookie } from '@/lib/session-cookie';
 
@@ -11,11 +11,11 @@ const schema = z.object({ mode: z.enum(['register', 'login', 'enroll-auth']), re
 export async function POST(request: NextRequest) {
   try {
     guardAccountRequest(request);
-    assertPasskeyOrigin(request);
+    const rp = passkeyRelyingParty(request);
     const input = schema.parse(await readAccessJson(request));
     await reserveAccessAttempt('passkey-verify', requireClientIp(request), 30);
-    const challenge = await consumePasskeyChallenge(request, input.mode);
-    const { origin, rpID } = passkeyRelyingParty();
+    const challenge = await consumePasskeyChallenge(request, rp, input.mode);
+    const { origin, rpID } = rp;
     if (input.mode === 'register') {
       const user = await requireAccount(request);
       if (challenge.userId !== user.id || challenge.sessionVersion !== user.sessionVersion) throw new AccessError('会话已变更，请重新添加通行密钥。', 401);
@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
         });
       });
       const response = NextResponse.json({ ok: true, key });
-      clearPasskeyChallenge(response, 'register');
+      clearPasskeyChallenge(response, rp, 'register');
       return response;
     }
     const enrollment = input.mode === 'enroll-auth' ? await requireAccount(request) : null;
@@ -57,12 +57,12 @@ export async function POST(request: NextRequest) {
     const updated = await prisma.passkey.updateMany({ where: { id: key.id, counter: key.counter, user: { isBanned: false, sessionVersion: key.user.sessionVersion } }, data: { counter: BigInt(verified.authenticationInfo.newCounter), lastUsedAt: new Date() } });
     if (updated.count !== 1) throw new AccessError('通行密钥或会话已变更，请重新登录。', 401);
     if (enrollment) {
-      const response = await registrationOptions(enrollment);
-      clearPasskeyChallenge(response, 'enroll-auth');
+      const response = await registrationOptions(rp, enrollment);
+      clearPasskeyChallenge(response, rp, 'enroll-auth');
       return response;
     }
     const response = NextResponse.json({ ok: true, url: '/' });
-    clearPasskeyChallenge(response, 'login');
+    clearPasskeyChallenge(response, rp, 'login');
     await setSessionCookie(response, key.user);
     return response;
   } catch (error) { return accessError(error); }

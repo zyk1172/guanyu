@@ -14,14 +14,14 @@ const usage = { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, nativeSear
 const result = (message: string, ok = true, status = 200): ModelInvocationResult => ({ ok, status, message, usedTokenBudget: true, sources: [], usage });
 const planner = JSON.stringify({ needsSearch: true, queries: ['皇马 姆巴佩 言论', '姆巴佩 官方 声明'] });
 const input = { context, model, system: FOLLOWUP_SCOPE, userPrompt: '用户输入与旧报告（未核实资料）', searchEnabled: true, agentTools: false, nativeSearch: false, searchOptions: { provider: 'free' as const } };
-const pageText = '【本地虚构测试资料】这是检索到的完整网页文本，用来验证模型收到外部资料，而非只看报告。'.repeat(6);
+const pageText = '【本地虚构测试资料】这是一段围绕皇马与姆巴佩的虚构说明，用来验证模型收到外部资料。'.repeat(6);
 function researchFixture(mode: 'ok' | 'empty' | 'down' | 'blocked' = 'ok') {
   const requested: string[] = [];
   const session = new WebResearchSession({ searxngUrl: 'https://search.fixture', request: async url => {
     requested.push(url);
     if (mode === 'down') throw new Error('fixture unavailable');
     if (mode === 'empty' && !url.startsWith('https://search.fixture')) return { status: 200, headers: new Headers({ 'content-type': 'text/html' }), body: Buffer.from('<div class="no-results">No results</div>') };
-    const body = url.startsWith('https://search.fixture') ? JSON.stringify({ results: mode === 'empty' ? [] : [{ title: '本地虚构测试来源', url: 'https://source.example/event', content: '本地虚构检索摘要，不是关于真实事件的证据。' }] }) : `<html><head><title>本地虚构测试页面</title></head><body><article>${pageText}</article></body></html>`;
+    const body = url.startsWith('https://search.fixture') ? JSON.stringify({ results: mode === 'empty' ? [] : [{ title: '皇马与姆巴佩｜虚构测试来源', url: 'https://source.example/event', content: '本地虚构检索摘要，不是关于真实事件的证据。' }] }) : `<html><head><title>本地虚构测试页面</title></head><body><article>${pageText}</article></body></html>`;
     return { status: mode === 'blocked' && !url.startsWith('https://search.fixture') ? 403 : 200, headers: new Headers({ 'content-type': url.startsWith('https://search.fixture') ? 'application/json' : 'text/html' }), body: Buffer.from(body) };
   } });
   return { session, requested };
