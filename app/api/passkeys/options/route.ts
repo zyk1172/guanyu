@@ -3,21 +3,21 @@ import { generateAuthenticationOptions } from '@simplewebauthn/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { accessError, guardAccountRequest, readAccessJson, requireAccount, requireRecentAuth, reserveAccessAttempt, AccessError } from '@/lib/access';
-import { assertPasskeyOrigin, issuePasskeyChallenge, passkeyRelyingParty, registrationOptions } from '@/lib/passkeys';
+import { issuePasskeyChallenge, passkeyRelyingParty, registrationOptions } from '@/lib/passkeys';
 import { requireClientIp } from '@/lib/rate-limit';
 
 const schema = z.object({ mode: z.enum(['register', 'login', 'enroll-auth']), password: z.string().max(1024).optional(), emailCode: z.string().max(6).optional() });
 export async function POST(request: Request) {
   try {
     guardAccountRequest(request);
-    assertPasskeyOrigin(request);
+    const rp = passkeyRelyingParty(request);
     const input = schema.parse(await readAccessJson(request));
     await reserveAccessAttempt('passkey-options', requireClientIp(request), 30);
-    const { rpID } = passkeyRelyingParty();
+    const { rpID } = rp;
     if (input.mode === 'login') {
       const options = await generateAuthenticationOptions({ rpID, userVerification: 'required' });
       const response = NextResponse.json(options);
-      await issuePasskeyChallenge(response, options.challenge, 'login');
+      await issuePasskeyChallenge(response, rp, options.challenge, 'login');
       return response;
     }
     const user = await requireAccount(request);
@@ -33,10 +33,10 @@ export async function POST(request: Request) {
         allowCredentials: keys.map(key => ({ id: key.credentialId, transports: key.transports })),
       });
       const response = NextResponse.json(options);
-      await issuePasskeyChallenge(response, options.challenge, 'enroll-auth', user);
+      await issuePasskeyChallenge(response, rp, options.challenge, 'enroll-auth', user);
       return response;
     }
     await requireRecentAuth(user, input);
-    return await registrationOptions(user);
+    return await registrationOptions(rp, user);
   } catch (error) { return accessError(error); }
 }

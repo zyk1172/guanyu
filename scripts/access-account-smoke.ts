@@ -160,10 +160,38 @@ try {
   const registrationOptions = await options(req('/api/passkeys/options', { mode: 'register' }, session));
   assert.equal(registrationOptions.status, 200);
   assert.equal((await registrationOptions.json()).authenticatorSelection.residentKey, 'required');
-  assert.equal(passkeyRelyingParty().rpID, new URL(base).hostname);
-  const res = NextResponse.json({}); await issuePasskeyChallenge(res, 'challenge', 'login');
+  const rp = passkeyRelyingParty(req('/verify', {}));
+  assert.equal(rp.rpID, new URL(base).hostname);
+  const originalSite = process.env.NEXT_PUBLIC_SITE_URL;
+  const originalAuth = process.env.NEXTAUTH_URL;
+  process.env.NEXT_PUBLIC_SITE_URL = 'https://guanyunews.top';
+  process.env.NEXTAUTH_URL = 'https://guanyu-seven.vercel.app';
+  try {
+    const custom = new NextRequest('https://guanyunews.top/api/passkeys/options', {
+      method: 'POST', headers: { origin: 'https://guanyunews.top' }, body: JSON.stringify({ mode: 'login' }),
+    });
+    const customOptions = await options(custom);
+    assert.equal(customOptions.status, 200);
+    assert.equal((await customOptions.json()).rpId, 'guanyunews.top');
+    const secureCookie = customOptions.cookies.getAll().map(item => `${item.name}=${item.value}`).join('; ');
+    assert.match(secureCookie, /^__Host-guanyu-passkey-login=/);
+    assert.throws(() => passkeyRelyingParty(new Request('https://another.example', { headers: { origin: 'https://another.example' } })));
+    const legacy = new NextRequest('https://guanyu-seven.vercel.app/api/passkeys/options', {
+      method: 'POST', headers: { origin: 'https://guanyu-seven.vercel.app', cookie: secureCookie }, body: JSON.stringify({ mode: 'login' }),
+    });
+    assert.equal((await (await options(legacy)).json()).rpId, 'guanyu-seven.vercel.app');
+    await assert.rejects(consumePasskeyChallenge(legacy, passkeyRelyingParty(legacy), 'login'));
+    const sameOrigin = new NextRequest(custom.url, { headers: { origin: 'https://guanyunews.top', cookie: secureCookie } });
+    assert.ok((await consumePasskeyChallenge(sameOrigin, passkeyRelyingParty(sameOrigin), 'login')).challenge);
+  } finally {
+    if (originalAuth === undefined) delete process.env.NEXTAUTH_URL;
+    else process.env.NEXTAUTH_URL = originalAuth;
+    if (originalSite === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
+    else process.env.NEXT_PUBLIC_SITE_URL = originalSite;
+  }
+  const res = NextResponse.json({}); await issuePasskeyChallenge(res, rp, 'challenge', 'login');
   const challengeCookie = res.cookies.getAll().map(item => `${item.name}=${item.value}`).join('; ');
-  const attempts = await Promise.allSettled([consumePasskeyChallenge(req('/verify', {}, challengeCookie), 'login'), consumePasskeyChallenge(req('/verify', {}, challengeCookie), 'login')]);
+  const attempts = await Promise.allSettled([consumePasskeyChallenge(req('/verify', {}, challengeCookie), rp, 'login'), consumePasskeyChallenge(req('/verify', {}, challengeCookie), rp, 'login')]);
   assert.equal(attempts.filter(item => item.status === 'fulfilled').length, 1);
   assert.equal((await verify(req('/api/passkeys/verify', { mode: 'login', response: { id: 'forged' } }))).status, 401);
 

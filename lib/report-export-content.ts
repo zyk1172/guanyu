@@ -2,6 +2,7 @@ import { readCompletionArticle } from './ai-completion-core.mjs';
 import { exportAppendixNotice, exportCopy, exportDisclaimer, exportFieldLabel, exportLocalizedValue, getExportBrand, normalizeExportLanguage } from './export-language-core.mjs';
 import { hasToolCallMarkup } from './model-output';
 import { buildReportReading } from './report-reading';
+import { articleSourceRelevance, filterSavedOnlineSources } from './report-source-relevance';
 import { formatJudgmentType, formatMaterialType, formatUnconfirmedItem, formatVerificationStatus, getReportText } from './report-display-core.mjs';
 import { emphasizeReportMarkdown, emphasizeReportTextMarkdown, normalizeEmphasisPhrases } from './report-emphasis';
 
@@ -92,7 +93,7 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
   const language = normalizeExportLanguage(audit.reportLanguage);
   const label = (zh: string, en: string) => exportCopy(language, zh, en);
   const reportText = (key: string) => getReportText(key, language);
-  const report = parseReport(audit.auditResultJson);
+  const report = filterSavedOnlineSources(parseReport(audit.auditResultJson), audit);
   const source = record(report.sourceInterpretation ?? report.source_interpretation);
   const mirror = record(report.nine_mirror_review);
   const framing = record(mirror.narrative_frame_analysis);
@@ -263,16 +264,20 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
     add(label('AI 补充分析', 'AI supplementary analysis'), [prose(completedDraft)]);
   }
   const followups = (options.followups ?? []).filter(turn => !hasToolCallMarkup(turn.answer));
-  add(label('已完成追问', 'Completed follow-ups'), followups.map((turn, index): ExportEntry => ({
-    heading: `${index + 1}. ${text(turn.question)}`,
-    body: text(turn.answer),
-    detail: turn.createdAt ? dateLabel(turn.createdAt.toISOString(), language) : undefined,
-    links: items(turn.sources).flatMap(item => {
-      const context = item.kind === 'snippet' ? label('仅检索摘要', 'Search snippet') : '';
-      const link = reference(item, context);
-      return link ? [link] : [];
-    }),
-  })));
+  add(label('已完成追问', 'Completed follow-ups'), followups.map((turn, index): ExportEntry => {
+    const relevant = articleSourceRelevance(audit.title, audit.originalContent || audit.newsSummary, turn.question);
+    return {
+      heading: `${index + 1}. ${text(turn.question)}`,
+      body: text(turn.answer),
+      detail: turn.createdAt ? dateLabel(turn.createdAt.toISOString(), language) : undefined,
+      links: items(turn.sources).flatMap(item => {
+        if (!relevant(text(item.title))) return [];
+        const context = item.kind === 'snippet' ? label('仅检索摘要', 'Search snippet') : '';
+        const link = reference(item, context);
+        return link ? [link] : [];
+      }),
+    };
+  }));
   add(label('建议继续追问', 'Questions to ask next'), items(report.questionsToAsk ?? report.questions_to_ask_next).map(entry));
 
   const metadata = [

@@ -70,6 +70,7 @@ export type WebResearchSessionOptions = {
   searxngUrl?: string;
   allowPrivateSearxng?: boolean;
   timeoutMs?: number;
+  relevantToArticle?: (text: string) => boolean;
   /** Injectable transport for deterministic tests; production uses safeOutboundRequest. */
   request?: Request;
 };
@@ -179,11 +180,18 @@ export class WebResearchSession {
         if (++this.searches > 4) throw new Error('search_budget_exhausted');
         this.queries.push(normalized);
         const { sources, attempts } = await this.search(normalized);
-        this.remember(sources);
-        result = { ok: true, untrusted: true, query: normalized, results: sources, attempts };
+        const relevant = this.options.relevantToArticle;
+        const accepted = relevant ? sources.filter(source => relevant([source.title, source.snippet].join(' '))) : sources;
+        this.remember(accepted);
+        result = { ok: true, untrusted: true, query: normalized, results: accepted, attempts };
       } else {
         if (++this.reads > 4) throw new Error('read_budget_exhausted');
         const page = await this.read(normalized);
+        if (this.options.relevantToArticle && !this.options.relevantToArticle([page.title, page.content].join(' '))) {
+          result = { ok: false, untrusted: true, error: 'page_not_relevant' };
+          this.cache.set(cacheKey, result);
+          return result;
+        }
         this.remember([{ title: page.title, url: page.url, snippet: page.content.slice(0, 800), provider: 'webpage' }]);
         result = { ok: true, untrusted: true, ...page };
       }

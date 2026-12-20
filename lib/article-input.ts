@@ -41,6 +41,20 @@ const assessmentSchema = z.object({
 
 function comparable(value: string) { return value.replace(/\s+/g, ' ').trim(); }
 
+/** Guanyu exports can include earlier analysis and search results before the original. */
+export function articleFromGuanyuExport(content: string) {
+  const appendix = /^##\s+(?:\d+\.\s+)?(?:附录[：:]\s*新闻原文|附錄[：:]\s*新聞原文|Appendix:\s*original article)\s*$/imu.exec(content);
+  if (!appendix) return null;
+  const report = content.slice(0, appendix.index);
+  if (!/^(?:观隅|觀隅|Guanyu)\s*·\s*v\d+\s*·/imu.test(report)) return null;
+  const original = content.slice(appendix.index + appendix[0].length).trim();
+  if (!original) return null;
+  const [headline, date] = original.split(/\r?\n/u);
+  const title = /^\s*\d{4}[-/年]\d{1,2}[-/月]\d{1,2}/u.test(date || '') ? headline.trim().slice(0, 180) : '';
+  const url = report.slice(0, 1500).match(/\[(?:查看新闻原文|查看新聞原文|Read the original article)\]\(<?(https?:\/\/[^\s)>]+)>?\)/iu)?.[1];
+  return { content: original, title, url };
+}
+
 /** A newly generated report must pass the model's input check before saving or billing. */
 export function assertModelArticleAssessment(value: unknown, content: string) {
   const parsed = assessmentSchema.safeParse(value);

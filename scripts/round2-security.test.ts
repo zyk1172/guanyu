@@ -120,7 +120,8 @@ test('online verification requires an observed URL and a literal evidence excerp
   assert.equal(normalizeSourceUrl(' https://source.example/report/#fragment '), 'https://source.example/report');
   assert.equal(normalizeVerificationStatus('原文支持', true), 'source_supported');
 
-  const normalized: any = normalizeOnlineVerification({ onlineVerification: {
+  const keyFindings = [{ title: 'Survey coverage', content: 'The survey covered 200 people.', sourceUrls: [observed[0].url] }];
+  const normalized = normalizeOnlineVerification({ keyFindings, onlineVerification: {
     enabled: true,
     verifiedSources: [
       { title: '真实来源', url: 'https://source.example/report/#fragment', verificationStatus: '已核验', evidenceQuote: 'The survey covered 200 people.' },
@@ -132,7 +133,7 @@ test('online verification requires an observed URL and a literal evidence excerp
   } }, observed as any, 'zh-CN');
   assert.deepEqual(normalized.verifiedSources.map((source: any) => source.url), ['https://source.example/report']);
   assert.equal(normalized.verifiedSources[0].verificationStatus, 'externally_verified');
-  const withPage = normalizeOnlineVerification({ onlineVerification: {
+  const withPage = normalizeOnlineVerification({ keyFindings, onlineVerification: {
     enabled: true,
     verifiedSources: [{
       url: 'https://source.example/report/#page=9',
@@ -144,14 +145,23 @@ test('online verification requires an observed URL and a literal evidence excerp
   assert.equal(withPage.verifiedSources[0].sourcePage, '3');
   assert.equal(withPage.verifiedSources[0].retrievedAs, 'page');
 
-  const backgroundOnly: any = normalizeOnlineVerification({ onlineVerification: {
+  const backgroundOnly = normalizeOnlineVerification({ onlineVerification: {
     enabled: true,
     verifiedSources: [],
     backgroundSources: [{ title: '背景', url: 'https://source.example/report/', verificationStatus: '已核验' }],
     pendingLeads: [],
   } }, observed as any, 'zh-CN');
   assert.equal(backgroundOnly.verifiedSources.length, 0);
-  assert.equal(backgroundOnly.backgroundSources[0].verificationStatus, 'source_supported');
+  assert.equal(backgroundOnly.backgroundSources[0].verificationStatus, 'pending_verification');
+  assert.equal(backgroundOnly.backgroundSources[0].evidenceGrade, 'D');
+  const unselected = normalizeOnlineVerification({ onlineVerification: { enabled: true } }, observed, 'zh-CN');
+  assert.equal(unselected.status, 'no_reliable_sources');
+  assert.deepEqual(unselected.backgroundSources, []);
+  const differentClaim = normalizeOnlineVerification({ keyFindings: [{ ...keyFindings[0], title: 'Compensation granted', content: 'The tribunal compensated injured workers.' }], onlineVerification: {
+    enabled: true,
+    verifiedSources: [{ url: observed[0].url, verificationStatus: 'externally_verified', evidenceQuote: observed[0].snippet }],
+  } }, observed, 'zh-CN');
+  assert.deepEqual(differentClaim.verifiedSources, []);
   assert.equal(normalizeVerificationStatus('已核验', false), 'source_supported');
 });
 
