@@ -16,11 +16,15 @@
 - 模型自主调用网页搜索与正文读取工具（SearXNG / Mozilla Readability）
 - 首页关键词新闻检索：免费工具／可用的 DeepSeek API、正文提取和登录后恢复，见 [功能与部署说明](docs/homepage-news-search.md)
 - 热门审视、我的审视、公开/私有切换
-- Recharts 图形化核心指数和证据结构
+- 核心指数横条图、证据等级分布和各方利益与代价对照
 - PostgreSQL 持久化数据库
 - Docker 和 QNAP NAS 部署配置
 
 上述登录、资料和统计功能的部署前提、数据库迁移及统计口径见 [部署说明](docs/access-profile-traffic.md)。
+
+## 阅读报告
+
+打开站内示例报告 `/demo` 即可连续阅读。先看导读和结论分层，再看关键发现、评分和证据。桌面右侧或手机顶部的目录可以直接跳到指定章节。点击核验状态旁的数量可查看对应判断，再点一次取消选择。各节的说明按钮只影响当前章节。导出保留完整报告，页面的展开状态不影响导出内容。
 
 ## 技术栈
 
@@ -30,7 +34,6 @@
 - Prisma ORM
 - PostgreSQL
 - NextAuth.js / Auth.js
-- Recharts
 - GSAP
 
 ## 环境变量
