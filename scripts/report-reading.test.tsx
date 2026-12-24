@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
+import AuditCharts from '../components/AuditCharts';
 import AnalysisResultView from '../components/AnalysisResult';
 import { LanguageProvider } from '../components/LanguageProvider';
 import { getDemoReport } from '../lib/demo-report';
@@ -82,4 +83,13 @@ test('background alone leaves an explicit verification warning without two empty
   assert.match(section.textContent, /未找到可用于外部核验的可靠来源/);
   assert.match(section.textContent, /问卷抽样方法.*待核验/);
   assert.doesNotMatch(section.textContent, /当前无可靠条目|部分支持/);
+});
+
+test('stakeholder counts do not interpret nonempty prose as proof of a benefit', () => {
+  const { report } = getDemoReport();
+  report.stakeholderRelations[0].possibleBenefit = '无益，尚不能证实有人获利。';
+  const doc = new JSDOM(renderToStaticMarkup(<AuditCharts report={report} detailed />)).window.document;
+  assert.equal(doc.querySelector('a[href="#report-stakeholders"]')?.textContent, '各方 · 1');
+  assert.doesNotMatch(doc.body.textContent, /可能受益方|成本承担方/);
+  assert.equal(doc.querySelectorAll('.report-score-reason').length, 5);
 });

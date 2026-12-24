@@ -48,8 +48,7 @@ export default function AuditCharts({ report, detailed }: { report: DeepAnalysis
   const counts = ['A', 'B', 'C', 'D', 'E'].map(grade => grades.filter(item => item === grade).length);
   const total = counts.reduce((sum, count) => sum + count, 0);
   const dimensions = [
-    ['beneficiaries', report.stakeholderRelations.filter(item => item.possibleBenefit).length, 'report-stakeholders'],
-    ['costBearers', report.stakeholderRelations.filter(item => item.possibleCost).length, 'report-stakeholders'],
+    ['stakeholder', report.stakeholderRelations.length, 'report-stakeholders'],
     ['informationGaps', report.informationGaps.length, 'report-gaps'],
     ['alternativeExplanations', report.alternativeExplanations.length, 'report-alternatives'],
   ] as const;
