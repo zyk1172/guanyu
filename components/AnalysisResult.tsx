@@ -32,11 +32,10 @@ import {
   QuickAnalysisResult,
   ReadWorthLabel,
   ReadWorthVerdict as ReadWorthVerdictType,
-  SpeculationRisk,
   VerificationStatus,
   VerificationStatusCode,
 } from '../lib/types';
-import AuditCharts from './AuditCharts';
+import AuditCharts, { ScoreBars } from './AuditCharts';
 import DiscussionBoard from './DiscussionBoard';
 import GuanyuCardButton from './GuanyuCardButton';
 import InteractiveQA, { ChatMessage, type InteractiveQAHandle } from './InteractiveQA';
@@ -44,7 +43,9 @@ import SuggestedQuestions, { type QuestionAction } from './SuggestedQuestions';
 import { useUiLanguage } from './LanguageProvider';
 import ReadingNavigation from './ReadingNavigation';
 import ReadWorthVerdict from './ReadWorthVerdict';
-import ReportBrief from './ReportBrief';
+import { CircleCheck, CircleHelp, Search } from 'lucide-react';
+import { DetailButton, ReportDisclosure } from './ReportDisclosure';
+import ReportBrief, { ParagraphEvidence } from './ReportBrief';
 import ReportText, { ReportEmphasisContext } from './ReportText';
 import { useActiveModel } from './useActiveModel';
 import VerificationRoadmap from './VerificationRoadmap';
@@ -130,12 +131,6 @@ function evidenceClass(grade?: string) {
   }
 }
 
-function riskClass(risk?: SpeculationRisk | string) {
-  if (risk === '低') return "border-[var(--color-success)] bg-[var(--color-success-soft)] text-[var(--color-success)]";
-  if (risk === '高') return "border-[var(--color-danger)] bg-[var(--color-danger-soft)] text-[var(--color-danger)]";
-  return "border-[var(--color-warning)] bg-[var(--color-warning-soft)] text-[var(--color-warning)]";
-}
-
 function statusClass(status?: VerificationStatus | string) {
   const normalized = normalizeStatus(status);
   if (normalized === 'externally_verified') return "border-[var(--color-success)] bg-[var(--color-success-soft)] text-[var(--color-success)]";
@@ -150,17 +145,27 @@ function Badge({ children, className, title }: { children: React.ReactNode; clas
 }
 
 function Section({ title, children, aside, id }: { title: string; children: React.ReactNode; aside?: React.ReactNode; id?: string }) {
-  const prefix = id ? /^(\d+[.．、])\s*/u.exec(title) : null;
-  const label = prefix ? title.slice(prefix[0].length) : title;
+  const label = title.replace(/^\d+[.．、]\s*/u, '');
   return (
-    <Panel id={id} data-reading-section={id ? label : undefined} data-reading-number={prefix?.[1]} className="result-card">
-      <div className="mb-3 flex flex-col gap-2 border-b border-[var(--color-border)] pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-sm font-bold text-[var(--color-text)]">{title}</h2>
+    <Panel id={id} data-reading-section={id ? label : undefined} className="result-card">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="ui-panel-title">{label}</h2>
         {aside}
       </div>
       {children}
     </Panel>
   );
+}
+
+// Each chapter has a readable default. Only its supporting explanations toggle.
+function DetailSection({ id, title, language, label, children }: {
+  id: string; title: string; language: string; label?: string; children: (expanded: boolean) => React.ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return <Section id={id} title={title} aside={label && <DetailButton language={language} label={label} expanded={expanded}
+    controls={id + '-body'} toggle={() => setExpanded(!expanded)} />}>
+    <div id={id + '-body'}>{children(expanded)}</div>
+  </Section>;
 }
 
 function line(value: unknown, fallback = '当前材料不足，无法形成可靠判断') {
@@ -189,32 +194,11 @@ function statusLabel(value?: VerificationStatus | string, reportLanguage = 'zh-C
   return formatVerificationStatus(normalizeStatus(value), reportLanguage) || STATUS_LABELS[normalizeStatus(value)];
 }
 
-function JudgmentCard({ item, reportLanguage = 'zh-CN' }: { item: any; reportLanguage?: string }) {
-  const evidence = item.evidenceGrade || item.currentEvidenceGrade || item.evidence_grade || 'D';
-  const status = item.verificationStatus || item.verification_status;
-  const risk = item.speculationRisk || item.speculation_risk;
-  const text = (key: string) => getReportText(key, reportLanguage);
-  return (
-    <article className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-xs">
-      <div className="text-sm font-bold leading-snug text-[var(--color-text)] md:text-base">{line(item.title, !reportLanguage.startsWith('zh-') ? 'Key finding' : '关键判断')}</div>
-      <p className="mt-1 leading-relaxed text-[var(--color-text-muted)]"><ReportText>{line(item.content || item.description || item.detail, text('insufficientMaterial'))}</ReportText></p>
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        {item.judgmentType && (
-          <Badge className="border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-link)]">{formatJudgmentType(item.judgmentType, reportLanguage)}</Badge>
-        )}
-        <Badge className={evidenceClass(evidence)} title={EVIDENCE_DEFINITIONS[evidence as EvidenceGrade]}>
-          {formatEvidenceGrade(evidence, reportLanguage)}
-        </Badge>
-        <Badge className={statusClass(status)}>{statusLabel(status, reportLanguage)}</Badge>
-        {risk && <Badge className={riskClass(risk)}>{formatSpeculationRisk(risk, reportLanguage)}</Badge>}
-      </div>
-      {(item.nextVerification || item.whyItMatters) && (
-        <p className="mt-2 text-xxs font-semibold leading-relaxed text-[var(--color-text-muted)]">
-          <ReportText>{item.whyItMatters ? `${text('importance')}: ${item.whyItMatters}${!reportLanguage.startsWith('zh-') ? '. ' : '；'}` : ''}</ReportText><ReportText>{text('verificationPath')}</ReportText>: <ReportText>{line(item.nextVerification, !reportLanguage.startsWith('zh-') ? 'Consult primary documents, public data, independent reporting, or a response from the involved party.' : '寻找原始材料、公开数据、多方报道或当事方回应。')}</ReportText>
-        </p>
-      )}
-    </article>
-  );
+function EvidenceLabel({ grade, status, language }: { grade: EvidenceGrade; status: VerificationStatus; language: string }) {
+  return <div className="flex flex-wrap items-center gap-2">
+    <Badge className={statusClass(status)}>{statusLabel(status, language)}</Badge>
+    <span className="text-xxs text-[var(--color-text-muted)]" title={EVIDENCE_DEFINITIONS[grade]}>{formatEvidenceGrade(grade, language)}</span>
+  </div>;
 }
 
 function convertLegacyResult(result: any, auditMeta?: AnalysisResultProps['auditMeta']): DeepAnalysisResult {
@@ -396,70 +380,19 @@ function useNormalizedResult(result: AnalysisResult, auditMeta?: AnalysisResultP
   }, [result, auditMeta]);
 }
 
-function chartProps(report: QuickAnalysisResult | DeepAnalysisResult) {
-  const evidenceGrades: EvidenceGrade[] = [];
-  if (isQuick(report)) {
-    report.mainNarrativeIssues.forEach((item) => evidenceGrades.push(item.evidenceGrade));
-    report.mainInformationGaps.forEach((item) => evidenceGrades.push(item.currentEvidenceGrade));
-  } else {
-    report.keyFindings.forEach((item) => evidenceGrades.push(item.evidenceGrade));
-    report.supportingEvidence.forEach((item) => evidenceGrades.push(item.evidenceGrade));
-    report.informationGaps.forEach((item) => evidenceGrades.push(item.currentEvidenceGrade));
-  }
-
-  const stakeholderItems = isDeep(report)
-    ? report.stakeholderRelations.map((item) => ({
-        actor: item.role,
-        role: item.possibleBenefit ? '受益者' as const : item.possibleCost ? '成本承担者' as const : '沉默者' as const,
-        possible_interest_or_cost: item.possibleBenefit || item.possibleCost || item.pendingVerification,
-        evidence_strength: 'D' as EvidenceGrade,
-        speculation_risk: item.speculationRisk,
-        verification_method: item.pendingVerification,
-      }))
-    : [];
-
-  return {
-    credibilityScore: report.scores.credibility,
-    completenessScore: report.scores.informationCompleteness,
-    biasScore: report.scores.narrativeBias,
-    evidenceScore: report.scores.evidenceStrength,
-    riskScore: report.scores.speculationRisk,
-    beneficiariesCount: isDeep(report) ? report.stakeholderRelations.filter((item) => item.possibleBenefit).length : 0,
-    costBearersCount: isDeep(report) ? report.stakeholderRelations.filter((item) => item.possibleCost).length : 0,
-    missingPerspectivesCount: isQuick(report) ? report.mainInformationGaps.length : report.informationGaps.length,
-    alternativeExplanationsCount: isDeep(report) ? report.alternativeExplanations.length : 0,
-    evidenceGrades,
-    missingPerspectiveStatuses: [],
-    interestCostItems: stakeholderItems,
-  };
-}
-
 function OriginalContentPanel({ originalContent, reportLanguage = 'zh-CN', sourceUrl }: { originalContent?: string; reportLanguage?: string; sourceUrl?: string }) {
   const [open, setOpen] = useState(false);
   if (!originalContent?.trim()) return null;
   const text = (key: string) => getReportText(key, reportLanguage);
   return (
-    <Section id="report-original" title={text('articleOriginal')} aside={<Button variant="secondary" type="button" onClick={() => setOpen((value) => !value)}>{open ? text('hideOriginal') : text('showOriginal')}</Button>}>
+    <Section id="report-original" title={text('articleOriginal')} aside={<Button variant="secondary" aria-expanded={open} aria-controls="report-original-body" onClick={() => setOpen((value) => !value)}>{open ? text('hideOriginal') : text('showOriginal')}</Button>}>
       {sourceUrl && /^https?:\/\//i.test(sourceUrl) && <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="mb-3 inline-flex min-h-11 items-center text-sm text-[var(--color-link)] underline">{reportLanguage.startsWith('zh') ? '查看报道原文 ↗' : 'Open original article ↗'}</a>}
-      {!open ? (
-        <p className="text-xs leading-relaxed text-[var(--color-text-muted)]"><ReportText>{text('originalCollapsed')}</ReportText></p>
-      ) : (
-        <pre className="max-h-[420px] overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-xs leading-6 text-[var(--color-text)]">{originalContent}</pre>
-      )}
+      <pre hidden={!open} id="report-original-body" className="max-h-[420px] overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-xs leading-6 text-[var(--color-text)]">{originalContent}</pre>
     </Section>
   );
 }
 
-function limitedItems<T>(items: T[], limit: number) {
-  return limit >= 999 ? items : items.slice(0, limit);
-}
-
-function compactAside(total: number, limit: number, reportLanguage = 'zh-CN') {
-  if (limit >= 999 || total <= limit) return undefined;
-  return <span className="text-xxs font-semibold text-[var(--color-text-subtle)]">{!reportLanguage.startsWith('zh-') ? `Showing ${limit} of ${total}; the complete report is available in Markdown.` : `已优先显示 ${limit}/${total} 条，完整内容见 Markdown`}</span>;
-}
-
-function ReadingValueSection({ label, reason, verdict, manualVerifications = [], reportLanguage }: { label: ReadWorthLabel; reason?: string; verdict?: ReadWorthVerdictType; manualVerifications?: ManualVerificationRecord[]; reportLanguage?: string }) {
+function ReadingValueSection({ label, reason, guide, verdict, manualVerifications = [], reportLanguage }: { label: ReadWorthLabel; reason?: string; guide?: string; verdict?: ReadWorthVerdictType; manualVerifications?: ManualVerificationRecord[]; reportLanguage?: string }) {
   const language = normalizeReportLanguage(reportLanguage);
   const verifiedCount = manualVerifications.filter((item) => item.outcome === 'verified').length;
   const unverifiedCount = manualVerifications.filter((item) => item.outcome === 'unverified').length;
@@ -482,6 +415,7 @@ function ReadingValueSection({ label, reason, verdict, manualVerifications = [],
             <span className="ui-badge mr-2 inline-flex border border-[var(--color-border)] bg-[var(--color-surface-muted)] text-[var(--color-text)]">{evidenceGuidance.label}</span>
             <ReportText>{evidenceGuidance.guidance}</ReportText>
           </p>
+          {guide && <p id="report-guide" className="mt-2 text-xs"><strong>{getReportText('readerGuide', language).replace(/^\d+[.．、]\s*/u, '')}</strong> · <ReportText>{guide}</ReportText></p>}
           {hasVerificationUpdate && (
             <p className="mt-2 border-t border-[var(--color-border)] pt-2 text-xs font-semibold leading-relaxed">
               <span className="text-[var(--color-text-muted)]">{language.startsWith('zh-') ? '核验更新：' : 'Verification update: '}</span>
@@ -497,51 +431,12 @@ function ReadingValueSection({ label, reason, verdict, manualVerifications = [],
   );
 }
 
-function DataAnalysisSection({ report }: { report: DeepAnalysisResult }) {
-  const language = normalizeReportLanguage(report.meta.reportLanguage);
-  const text = (key: string) => getReportText(key, language);
-  const details = [
-    { label: text('dataAnalysisEvidence'), reasons: [line(report.scoreReasons?.credibility, '') || report.scoreReasons?.evidenceStrength] },
-    { label: text('dataAnalysisNarrative'), reasons: [report.scoreReasons?.informationCompleteness, report.scoreReasons?.narrativeBias] },
-    { label: text('dataAnalysisUncertainty'), reasons: [report.scoreReasons?.speculationRisk] },
-  ];
-
-  return (
-    <Section id="report-scores" title={text('dataAnalysis')}>
-      <dl className="space-y-4">
-        {details.map(({ label, reasons }) => (
-          <div key={label} className="grid min-w-0 gap-1 md:grid-cols-[9rem_minmax(0,1fr)] md:gap-4">
-            <dt className="text-xs font-bold text-[var(--color-text)]">{label}</dt>
-            <dd className="min-w-0 break-words text-sm leading-relaxed text-[var(--color-text-muted)]"><ReportText>{line([...new Set(reasons.map(reason => line(reason, '')).filter(Boolean))].join(' '), text('insufficientMaterial'))}</ReportText></dd>
-          </div>
-        ))}
-      </dl>
-    </Section>
-  );
-}
-
 function ScoresSection({ report }: { report: QuickAnalysisResult }) {
   const language = normalizeReportLanguage(report.meta.reportLanguage);
-  const text = (key: string) => getReportText(key, language);
-  const rows = [
-    [text('informationCompleteness'), report.scores.informationCompleteness, !language.startsWith('zh-') ? 'How complete the article’s essential information is' : '原文关键信息够不够'],
-    [text('evidenceStrength'), report.scores.evidenceStrength, !language.startsWith('zh-') ? 'How strong the article’s evidence is' : '原文证据硬不硬'],
-    [text('narrativeBias'), report.scores.narrativeBias, !language.startsWith('zh-') ? 'Whether the article guides readers in one direction' : '原文是否明显单向引导'],
-  ];
-
-  return (
-    <Section id="report-scores" title={text('coreScores')} aside={<span className="text-xxs font-semibold text-[var(--color-text-subtle)]">{text('scoreDisclaimer')}</span>}>
-      <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
-        {rows.map(([name, value, help]) => (
-          <div key={String(name)} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3">
-            <div className="text-xxs font-bold text-[var(--color-text-muted)]">{String(name)}</div>
-            <div className="mt-1 text-2xl font-bold text-[var(--color-text)]">{Number(value)}/100</div>
-            <div className="mt-1 text-xxs leading-relaxed text-[var(--color-text-muted)]">{String(help)}</div>
-          </div>
-        ))}
-      </div>
-    </Section>
-  );
+  const { informationCompleteness, evidenceStrength, narrativeBias } = report.scores;
+  return <Section id="report-scores" title={getReportText('chartCoreMetrics', language) + ' / 100'}>
+    <ScoreBars language={language} scores={{ informationCompleteness, evidenceStrength, narrativeBias }} showHelp />
+  </Section>;
 }
 
 function WebVerificationView({ report }: { report: DeepAnalysisResult }) {
@@ -563,17 +458,16 @@ function WebVerificationView({ report }: { report: DeepAnalysisResult }) {
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-        {groups.map(([title, items]) => (
+      {!groups[0][1].length && <p className="text-xs text-[var(--color-text-muted)]">{text('noReliableSources')}</p>}
+      <div className="space-y-4">
+        {groups.filter(([, items]) => items.length).map(([title, items]) => (
           <div key={title} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3">
             <h4 className="text-xs font-bold text-[var(--color-text)]">{title}</h4>
-            <div className="mt-2 space-y-2">
-              {items.length === 0 ? (
-                <p className="text-xs text-[var(--color-text-subtle)]"><ReportText>{text('noReliableItems')}</ReportText></p>
-              ) : items.slice(0, 4).map((source, index) => (
+            <div className="mt-2 grid gap-3 md:grid-cols-2">
+              {items.map((source, index) => (
                 <a key={`${source.url}-${index}`} href={source.url} target="_blank" rel="noreferrer" className="block rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-xs transition hover:border-[var(--color-primary)]">
-                  <div className="line-clamp-2 font-bold text-[var(--color-text)]">{line(source.title, source.url ? safeHost(source.url, language) : (!language.startsWith('zh-') ? 'Source' : '来源标题'))}</div>
-                  <p className="mt-1 line-clamp-2 text-[var(--color-text-muted)]"><ReportText>{source.relevance || source.note}</ReportText></p>
+                  <div className="font-bold text-[var(--color-text)]">{line(source.title, source.url ? safeHost(source.url, language) : (!language.startsWith('zh-') ? 'Source' : '来源标题'))}</div>
+                  <p className="mt-1 text-[var(--color-text-muted)]"><ReportText>{source.relevance || source.note}</ReportText></p>
                   <div className="mt-2 flex flex-wrap gap-1">
                     <Badge className={statusClass(source.verificationStatus)}>{statusLabel(source.verificationStatus, language)}</Badge>
                     <Badge className={evidenceClass(source.evidenceGrade)}>{formatEvidenceGrade(source.evidenceGrade, language)}</Badge>
@@ -778,15 +672,16 @@ function ReportActions({ report, originalContent, qaMessages, auditId }: { repor
   );
 }
 
-function QuickReportView({ report, questionAction }: { report: QuickAnalysisResult; questionAction?: QuestionAction }) {
+function QuickReportView({ report, reading, questionAction }: { reading: ReportReading; report: QuickAnalysisResult; questionAction?: QuestionAction }) {
   const reportLanguage = normalizeReportLanguage(report.meta.reportLanguage);
-  const questions = limitedItems(report.questionsToAsk, 3);
+  const questions = report.questionsToAsk.slice(0, 3);
+  const repeated = (value: string) => reading.paragraphs.some(paragraph => paragraph.text === value);
   return (
     <>
-      <Section title={reportLanguage === 'en-US' ? '1. Article at a glance' : '1. 原文速读'}><p className="text-sm leading-relaxed text-[var(--color-text)]"><ReportText>{report.originalReading || report.newsSummary}</ReportText></p></Section>
+      {!repeated(report.originalReading || report.newsSummary) && <Section title={reportLanguage === 'en-US' ? '1. Article at a glance' : '1. 原文速读'}><p className="text-sm leading-relaxed text-[var(--color-text)]"><ReportText>{report.originalReading || report.newsSummary}</ReportText></p></Section>}
       <Section title={reportLanguage === 'en-US' ? '2. Core claim' : '2. 核心主张'}><p className="text-sm font-bold leading-relaxed text-[var(--color-text)]"><ReportText>{report.coreClaim}</ReportText></p></Section>
       <ReadingValueSection label={report.readingValue} reason={report.readingValueReason} verdict={report.read_worth} reportLanguage={report.meta.reportLanguage} />
-      <Section title={reportLanguage === 'en-US' ? '4. One-sentence Guanyu view' : '4. 一句话观隅审视'}><p className="text-sm font-bold leading-relaxed text-[var(--color-text)]"><ReportText>{report.oneSentenceJudgment}</ReportText></p></Section>
+      {!repeated(report.oneSentenceJudgment) && <Section title={reportLanguage === 'en-US' ? '4. One-sentence Guanyu view' : '4. 一句话观隅审视'}><p className="text-sm font-bold leading-relaxed text-[var(--color-text)]"><ReportText>{report.oneSentenceJudgment}</ReportText></p></Section>}
       <Section title={reportLanguage === 'en-US' ? '5. Three key signals' : '5. 三个关键信号'}>
         <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
           {[
@@ -805,90 +700,150 @@ function QuickReportView({ report, questionAction }: { report: QuickAnalysisResu
       <Section title={reportLanguage === 'en-US' ? '7. Three questions worth asking next' : '7. 最值得追问的 3 个问题'}>
         <SuggestedQuestions questions={questions} action={questionAction} columns={3} />
       </Section>
-      <Section title={reportLanguage === 'en-US' ? '8. Quick conclusion' : '8. 快速结论'}><p className="text-sm leading-relaxed text-[var(--color-text)]"><ReportText>{report.quickConclusion}</ReportText></p></Section>
+      {!repeated(report.quickConclusion) && <Section title={reportLanguage === 'en-US' ? '8. Quick conclusion' : '8. 快速结论'}><p className="text-sm leading-relaxed text-[var(--color-text)]"><ReportText>{report.quickConclusion}</ReportText></p></Section>}
     </>
   );
 }
 
-function DeepReportView({ report, originalContent, displayLimit, auditId, canUpdateVerification, onVerificationUpdated, questionAction }: { report: DeepAnalysisResult; originalContent?: string; displayLimit: number; auditId?: string; canUpdateVerification?: boolean; onVerificationUpdated?: (result: unknown, outcome: ManualVerificationOutcome) => void; questionAction?: QuestionAction }) {
+function ConclusionLayers({ report }: { report: DeepAnalysisResult }) {
+  const language = report.meta.reportLanguage;
+  const text = (key: string) => getReportText(key, language);
+  const groups = [
+    { title: text('confirmed'), items: report.conclusionLayers.confirmed, Icon: CircleCheck },
+    { title: text('reasonableDoubts'), items: report.conclusionLayers.reasonableDoubts, Icon: Search },
+    { title: text('cannotJudge'), items: report.conclusionLayers.cannotJudgeYet, Icon: CircleHelp },
+  ];
+  const extra = groups.reduce((total, group) => total + Math.max(0, group.items.length - 1), 0);
+  return <DetailSection id="report-conclusion-layers" title={text('conclusionLayers')} language={language}
+    label={extra ? text('moreConclusions') + ' (' + extra + ')' : undefined}>
+    {expanded => <div className="report-layers">
+      {groups.map(({ title, items, Icon }) => <div key={title}>
+        <h3><Icon size={18} aria-hidden="true" />{title}</h3>
+        {items.length ? <ul>{(expanded ? items : items.slice(0, 1)).map((item, i) =>
+          <li key={i}><ReportText>{item}</ReportText></li>)}</ul> : <p>{text('noItems')}</p>}
+      </div>)}
+    </div>}
+  </DetailSection>;
+}
+
+function DeepReportView({ report, reading, notes, originalContent, auditId, canUpdateVerification, onVerificationUpdated, questionAction }: { report: DeepAnalysisResult; originalContent?: string; reading: ReportReading; notes: Map<number, ReportReading['paragraphs'][number]>; auditId?: string; canUpdateVerification?: boolean; onVerificationUpdated?: (result: unknown, outcome: ManualVerificationOutcome) => void; questionAction?: QuestionAction }) {
   const reportLanguage = normalizeReportLanguage(report.meta.reportLanguage);
   const text = (key: string) => getReportText(key, reportLanguage);
-  const keyFindings = limitedItems(report.keyFindings, displayLimit);
-  const supportingEvidence = limitedItems(report.supportingEvidence, displayLimit);
-  const informationGaps = limitedItems(report.informationGaps, displayLimit);
-  const stakeholderRelations = limitedItems(report.stakeholderRelations, displayLimit);
-  const alternativeExplanations = limitedItems(report.alternativeExplanations, displayLimit);
-  const verificationRoadmap = limitedItems(report.verificationRoadmap, displayLimit);
-  const questions = limitedItems(report.questionsToAsk, displayLimit);
+  const article = report.sourceInterpretation;
+  const limits = report.cannotConclude.filter(item => item !== report.oneSentenceConclusion && item !== report.conclusionLayers.cannotJudgeYet[0]);
+  const evidence = report.evidenceVerificationSummary;
+  const repeated = (value: string) => reading.paragraphs.some(paragraph => paragraph.text === value);
+  const [selectedStatus, setSelectedStatus] = useState<string | null>(null);
+  const claims = [
+    [text('sourceSupported'), evidence.sourceSupportedClaims],
+    [text('externallyVerified'), evidence.externallyVerifiedClaims],
+    [text('pendingExternalVerification'), evidence.pendingVerificationClaims],
+    [text('unableToVerify'), evidence.unableToVerifyClaims],
+  ] as const;
   return (
     <>
+      {report.keyFindings.length > 0 && <DetailSection id="report-findings" title={text('keyFindings')} language={reportLanguage}
+        label={report.keyFindings.some(item => item.nextVerification) ? text('verifyDetail') : undefined}>
+        {expanded => <ol className="report-rows">{report.keyFindings.map((item, i) =>
+          <li key={i}>
+            <div className="report-row-heading">
+              <h3><ReportText>{item.title}</ReportText></h3>
+              <EvidenceLabel grade={item.evidenceGrade} status={item.verificationStatus} language={reportLanguage} />
+            </div>
+            {!repeated(item.content) && item.content !== item.title && <p><ReportText>{item.content}</ReportText></p>}
+            <p className="report-note">{formatJudgmentType(item.judgmentType, reportLanguage)} · {formatSpeculationRisk(item.speculationRisk, reportLanguage)}</p>
+            <ParagraphEvidence paragraph={notes.get(i)} originalUrl={reading.originalUrl} language={reportLanguage} />
+            {expanded && item.nextVerification && <p>{text('verificationPath')} · <ReportText>{item.nextVerification}</ReportText></p>}
+          </li>)}</ol>}
+      </DetailSection>}
+      <DetailSection id="report-scores" title={text('dataAnalysis')} language={reportLanguage} label={text('scoreDetail')}>
+        {expanded => <AuditCharts report={report} detailed={expanded} />}
+      </DetailSection>
       <Section id="report-interpretation" title={text('sourceInterpretation')}>
-        <div className="grid gap-3 text-xs md:grid-cols-2">
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 md:col-span-2">
-            <div className="font-bold text-[var(--color-text)]">{text('whatItSays')}</div>
-            <p className="mt-1 leading-relaxed text-[var(--color-text-muted)]"><ReportText>{report.sourceInterpretation.whatItSays || report.newsSummary}</ReportText></p>
+        <dl className="report-pairs">
+          {!repeated(article.whatItSays || report.newsSummary) && <div><dt>{text('whatItSays')}</dt><dd><ReportText>{article.whatItSays || report.newsSummary}</ReportText></dd></div>}
+          <div><dt>{text('narrativeStyle')}</dt><dd><ReportText>{article.narrativeStyle}</ReportText></dd></div>
+          <div><dt>{text('readerImpression')}</dt><dd><ReportText>{article.likelyReaderImpression}</ReportText></dd></div>
+        </dl>
+        <ReportDisclosure language={reportLanguage} label={text('articleDetail')}>
+          <dl className="report-pairs">
+            {([[text('coreClaims'), article.coreClaims], [text('mainActors'), article.mainActors], [text('keyEvidence'), article.keyEvidence]] as const)
+              .map(([title, items]) => <div key={title}><dt>{title}</dt><dd><ul className="list-disc ps-4">
+                {items.map((item, i) => <li key={i}><ReportText>{item}</ReportText></li>)}
+              </ul></dd></div>)}
+          </dl>
+        </ReportDisclosure>
+      </Section>
+      <ReadingValueSection label={report.readingValue} reason={report.readingValueReason} verdict={report.read_worth} manualVerifications={report.manualVerifications} guide={report.normalReaderGuide} reportLanguage={report.meta.reportLanguage} />
+      {report.supportingEvidence.length > 0 && <DetailSection id="report-supporting" title={text('supportingEvidence')} language={reportLanguage}
+        label={text('limitations')}>
+        {expanded => <ul className="report-rows">{report.supportingEvidence.map((item, i) => <li key={i}>
+          <div className="report-row-heading">
+            <h3><ReportText>{item.supportsNarrative}</ReportText></h3>
+            <EvidenceLabel grade={item.evidenceGrade} status={item.verificationStatus} language={reportLanguage} />
           </div>
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3"><div className="font-bold">{text('coreClaims')}</div><ul className="mt-1 space-y-1">{report.sourceInterpretation.coreClaims.map((item, index) => <li key={`${item}-${index}`}>- <ReportText>{item}</ReportText></li>)}</ul></div>
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3"><div className="font-bold">{text('mainActors')}</div><ul className="mt-1 space-y-1">{report.sourceInterpretation.mainActors.map((item, index) => <li key={`${item}-${index}`}>- <ReportText>{item}</ReportText></li>)}</ul></div>
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3"><div className="font-bold">{text('keyEvidence')}</div><ul className="mt-1 space-y-1">{report.sourceInterpretation.keyEvidence.map((item, index) => <li key={`${item}-${index}`}>- <ReportText>{item}</ReportText></li>)}</ul></div>
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3"><div className="font-bold">{text('narrativeStyle')}</div><p className="mt-1 leading-relaxed"><ReportText>{report.sourceInterpretation.narrativeStyle}</ReportText></p></div>
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 md:col-span-2"><div className="font-bold">{text('readerImpression')}</div><p className="mt-1 leading-relaxed"><ReportText>{report.sourceInterpretation.likelyReaderImpression}</ReportText></p></div>
-        </div>
-      </Section>
-      <ReadingValueSection label={report.readingValue} reason={report.readingValueReason} verdict={report.read_worth} manualVerifications={report.manualVerifications} reportLanguage={report.meta.reportLanguage} />
-      <Section id="report-guide" title={text('readerGuide')}><p className="text-sm leading-relaxed text-[var(--color-text)]"><ReportText>{report.normalReaderGuide}</ReportText></p></Section>
-      <Section id="report-conclusion" title={text('oneSentence')}><p className="text-sm font-bold leading-relaxed text-[var(--color-text)]"><ReportText>{report.oneSentenceConclusion}</ReportText></p></Section>
-      <DataAnalysisSection report={report} />
-      <div><AuditCharts {...chartProps(report)} reportLanguage={reportLanguage} /></div>
-      <Section id="report-conclusion-layers" title={text('conclusionLayers')}>
-        <div className="grid gap-2 md:grid-cols-3">
-          {[
-            [text('confirmed'), report.conclusionLayers.confirmed],
-            [text('reasonableDoubts'), report.conclusionLayers.reasonableDoubts],
-            [text('cannotJudge'), report.conclusionLayers.cannotJudgeYet],
-          ].map(([title, items]) => (
-            <div key={String(title)} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-xs">
-              <div className="font-bold text-[var(--color-text)]">{String(title)}</div>
-              <ul className="mt-2 space-y-1 text-[var(--color-text-muted)]">{(items as string[]).map((item, index) => <li key={`${item}-${index}`}>- <ReportText>{item}</ReportText></li>)}</ul>
-            </div>
-          ))}
-        </div>
-      </Section>
-      <Section id="report-findings" title={text('findings')} aside={compactAside(report.keyFindings.length, displayLimit, reportLanguage)}><div className="grid grid-cols-1 gap-3 lg:grid-cols-3">{keyFindings.map((item, index) => <JudgmentCard key={`${item.title}-${index}`} item={item} reportLanguage={reportLanguage} />)}</div></Section>
-      <Section id="report-supporting" title={text('supportingEvidence')} aside={compactAside(report.supportingEvidence.length, displayLimit, reportLanguage) || <span className="text-xxs font-semibold text-[var(--color-text-subtle)]">{text('supportingEvidence')}</span>}>
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">{supportingEvidence.map((item, index) => <JudgmentCard key={`${item.content}-${index}`} reportLanguage={reportLanguage} item={{ title: item.supportsNarrative, content: item.content, evidenceGrade: item.evidenceGrade, verificationStatus: item.verificationStatus, nextVerification: item.limitation }} />)}</div>
-      </Section>
-      <Section id="report-gaps" title={text('informationGaps')} aside={compactAside(report.informationGaps.length, displayLimit, reportLanguage)}><div className="grid grid-cols-1 gap-2 md:grid-cols-2">{informationGaps.map((item, index) => <JudgmentCard key={`${item.title}-${index}`} item={item} reportLanguage={reportLanguage} />)}</div></Section>
-      <Section id="report-stakeholders" title={text('interests')} aside={compactAside(report.stakeholderRelations.length, displayLimit, reportLanguage)}>
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
-          {stakeholderRelations.map((item, index) => <JudgmentCard key={`${item.role}-${index}`} reportLanguage={reportLanguage} item={{ title: item.role, content: !reportLanguage.startsWith('zh-') ? `${text('possibleBenefit')}: ${item.possibleBenefit || 'Not disclosed in the article; needs verification.'}; ${text('possibleCost')}: ${item.possibleCost || 'Not disclosed in the article; needs verification.'}` : `可能利益：${item.possibleBenefit || '原文未披露，需进一步核验。'}；可能代价：${item.possibleCost || '原文未披露，需进一步核验。'}`, judgmentType: item.judgmentType, speculationRisk: item.speculationRisk, nextVerification: item.pendingVerification, verificationStatus: 'pending_verification', evidenceGrade: 'D' }} />)}
-        </div>
-      </Section>
-      <Section id="report-alternatives" title={text('alternatives')} aside={compactAside(report.alternativeExplanations.length, displayLimit, reportLanguage)}>
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">{alternativeExplanations.map((item, index) => <JudgmentCard key={`${item.explanation}-${index}`} reportLanguage={reportLanguage} item={{ title: item.explanation, content: !reportLanguage.startsWith('zh-') ? `${formatReasonableness(item.reasonableness, reportLanguage)}; ${text('currentEvidence')}: ${item.currentEvidenceStatus}` : `合理性：${item.reasonableness}；当前证据：${item.currentEvidenceStatus}`, speculationRisk: item.speculationRisk, nextVerification: item.neededVerification, verificationStatus: 'pending_verification', evidenceGrade: item.speculationRisk === '高' ? 'E' : 'D' }} />)}</div>
-      </Section>
+          <p><ReportText>{item.content}</ReportText></p>
+          {expanded && <p className="report-note">{text('limitation')} · <ReportText>{item.limitation}</ReportText></p>}
+        </li>)}</ul>}
+      </DetailSection>}
+      {report.informationGaps.length > 0 && <DetailSection id="report-gaps" title={text('informationGaps')} language={reportLanguage} label={text('gapDetail')}>
+        {expanded => <ul className="report-rows">{report.informationGaps.map((item, i) => <li key={i}>
+          <div className="report-row-heading">
+            <h3><ReportText>{item.title}</ReportText></h3>
+            <EvidenceLabel grade={item.currentEvidenceGrade} status={item.verificationStatus} language={reportLanguage} />
+          </div>
+          {item.description !== item.title && <p><ReportText>{item.description}</ReportText></p>}
+          {expanded && <>
+            <p>{text('importance')} · <ReportText>{item.whyItMatters}</ReportText></p>
+            <p>{text('verificationPath')} · <ReportText>{item.nextVerification}</ReportText></p>
+          </>}
+        </li>)}</ul>}
+      </DetailSection>}
+      {report.stakeholderRelations.length > 0 && <DetailSection id="report-stakeholders" title={text('interests')} language={reportLanguage} label={text('pendingDetail')}>
+        {expanded => <div className="report-parties">
+          <div className="report-party-labels" aria-hidden="true"><span>{text('stakeholder')}</span><span>{text('possibleBenefit')}</span><span>{text('possibleCost')}</span></div>
+          {report.stakeholderRelations.map((item, i) => <article key={i}>
+            <div><h3>{item.role}</h3><p className="report-note">{formatJudgmentType(item.judgmentType, reportLanguage)} · {formatSpeculationRisk(item.speculationRisk, reportLanguage)}</p></div>
+            <p><strong className="party-field">{text('possibleBenefit')}</strong><ReportText>{item.possibleBenefit || text('noItems')}</ReportText></p>
+            <p><strong className="party-field">{text('possibleCost')}</strong><ReportText>{item.possibleCost || text('noItems')}</ReportText></p>
+            {expanded && <p className="report-party-check">{text('pendingDetail')} · <ReportText>{item.pendingVerification}</ReportText></p>}
+          </article>)}
+        </div>}
+      </DetailSection>}
+      {report.alternativeExplanations.length > 0 && <DetailSection id="report-alternatives" title={text('alternatives')} language={reportLanguage} label={text('rationale')}>
+        {expanded => <ul className="report-rows">{report.alternativeExplanations.map((item, i) => <li key={i}>
+          <p><ReportText>{item.explanation}</ReportText></p>
+          <p className="report-note">{formatReasonableness(item.reasonableness, reportLanguage)} · {formatSpeculationRisk(item.speculationRisk, reportLanguage)}</p>
+          {expanded && <>
+            <p>{text('currentEvidence')} · <ReportText>{item.currentEvidenceStatus}</ReportText></p>
+            <p>{text('verificationPath')} · <ReportText>{item.neededVerification}</ReportText></p>
+          </>}
+        </li>)}</ul>}
+      </DetailSection>}
       <Section id="report-evidence" title={text('evidenceStatus')}>
-        <div className="grid grid-cols-1 gap-2 text-xs md:grid-cols-2">
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3"><span className="font-bold">{text('strongestEvidence')}: </span><ReportText>{report.evidenceVerificationSummary.strongestEvidence}</ReportText></div>
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3"><span className="font-bold">{text('weakestEvidence')}: </span><ReportText>{report.evidenceVerificationSummary.weakestEvidence}</ReportText></div>
-          {[
-            [text('sourceSupported'), report.evidenceVerificationSummary.sourceSupportedClaims],
-            [text('externallyVerified'), report.evidenceVerificationSummary.externallyVerifiedClaims],
-            [text('pendingExternalVerification'), report.evidenceVerificationSummary.pendingVerificationClaims],
-            [text('unableToVerify'), report.evidenceVerificationSummary.unableToVerifyClaims],
-          ].map(([title, items]) => (
-            <div key={String(title)} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3">
-              <div className="font-bold text-[var(--color-text)]">{String(title)}</div>
-              <ul className="mt-2 space-y-1 text-[var(--color-text-muted)]">{(items as string[]).length ? (items as string[]).map((item, index) => <li key={`${item}-${index}`}>- <ReportText>{formatUnconfirmedItem(item)}</ReportText></li>) : <li><ReportText>{text('insufficientMaterial')}</ReportText></li>}</ul>
-            </div>
-          ))}
+        <dl className="report-pairs">
+          <div><dt>{text('strongestEvidence')}</dt><dd><ReportText>{evidence.strongestEvidence}</ReportText></dd></div>
+          <div><dt>{text('weakestEvidence')}</dt><dd><ReportText>{evidence.weakestEvidence}</ReportText></dd></div>
+        </dl>
+        <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label={text('claimDetail')}>
+          {claims.map(([title, items]) => <Button key={title} disabled={!items.length}
+            aria-pressed={selectedStatus === title} aria-controls="report-claims"
+            onClick={() => setSelectedStatus(selectedStatus === title ? null : title)}>
+            {title} · {items.length}
+          </Button>)}
+        </div>
+        <div id="report-claims" aria-live="polite">
+          {claims.map(([title, items]) => title === selectedStatus && items.length > 0 &&
+            <ul key={title} className="report-rows mt-4 list-disc ps-4">
+              {items.map((item, i) => <li key={i}><ReportText>{formatUnconfirmedItem(item)}</ReportText></li>)}
+            </ul>)}
         </div>
       </Section>
-      <Section id="report-roadmap" title={text('roadmap')} aside={compactAside(report.verificationRoadmap.length, displayLimit, reportLanguage)}>
+      <Section id="report-roadmap" title={text('roadmap')}>
         <VerificationRoadmap
           auditId={auditId}
           canUpdate={canUpdateVerification}
-          items={verificationRoadmap}
+          items={report.verificationRoadmap}
           manualVerifications={report.manualVerifications}
           reportLanguage={reportLanguage}
           title={report.meta.title}
@@ -897,11 +852,18 @@ function DeepReportView({ report, originalContent, displayLimit, auditId, canUpd
        />
       </Section>
       <Section id="report-web-verification" title={text('webVerification')}><WebVerificationView report={report} /></Section>
-      <Section id="report-questions" title={text('questions')} aside={compactAside(report.questionsToAsk.length, displayLimit, reportLanguage)}><SuggestedQuestions questions={questions} action={questionAction} /></Section>
-      <Section id="report-limits" title={text('notConcluded')}><ul className="space-y-2 text-xs leading-relaxed text-[var(--color-text)]">{report.cannotConclude.map((item, index) => <li key={`${item}-${index}`} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3">- <ReportText>{item}</ReportText></li>)}</ul></Section>
-      <Section id="report-risk" title={text('riskNotice')}><p className="text-xs leading-relaxed text-[var(--color-text-muted)]"><ReportText>{report.riskNotice}</ReportText></p></Section>
+      <Section id="report-questions" title={text('questions')}><SuggestedQuestions questions={report.questionsToAsk} action={questionAction} /></Section>
+      <Section id="report-risk" title={text('riskNotice')}>
+        <p className="text-xs"><ReportText>{report.riskNotice}</ReportText></p>
+        <div id="report-limits">
+          {limits.length > 0 && <>
+            <h3 className="mt-3 font-semibold">{text('notConcluded').replace(/^\d+[.．、]\s*/u, '')}</h3>
+            <ul className="mt-2 list-disc space-y-2 ps-4 text-xs">{limits.map((item, i) => <li key={i}><ReportText>{item}</ReportText></li>)}</ul>
+          </>}
+        </div>
+      </Section>
       <Section id="report-metadata" title={text('meta')}>
-        <div className="grid gap-2 text-xs md:grid-cols-2">
+        <dl className="grid gap-3 text-xxs md:grid-cols-2">
           {[
             [text('articleTitle'), report.meta.title],
             [text('articleSource'), report.meta.source],
@@ -912,8 +874,10 @@ function DeepReportView({ report, originalContent, displayLimit, auditId, canUpd
             [text('analysisMode'), formatAnalysisMode(report.meta.analysisMode, reportLanguage)],
             [text('createdAt'), report.meta.createdAt],
             [text('methodology'), !reportLanguage.startsWith('zh-') ? 'Guanyu Nine-Lens Reading Method' : report.methodology],
-          ].map(([key, value]) => <div key={key} className="rounded-lg bg-[var(--color-surface-muted)] p-2"><span className="font-bold text-[var(--color-text-muted)]">{key}{!reportLanguage.startsWith('zh-') ? ': ' : '：'}</span>{value}</div>)}
-        </div>
+          ].map(([key, value]) => value && <div key={key} className="flex gap-3">
+            <dt className="shrink-0 text-[var(--color-text-muted)]">{key}</dt><dd>{value}</dd>
+          </div>)}
+        </dl>
       </Section>
       <OriginalContentPanel originalContent={originalContent} reportLanguage={reportLanguage} sourceUrl={report.meta.sourceUrl} />
     </>
@@ -922,7 +886,6 @@ function DeepReportView({ report, originalContent, displayLimit, auditId, canUpd
 
 export default function AnalysisResultView({ result: rawResult, reading, reportActions, relatedCoverage, auditId, originalContent, auditMeta, canUpdateVerification = false }: AnalysisResultProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const fullReport = useRef<HTMLDetailsElement | null>(null);
   const [workingResult, setWorkingResult] = useState<AnalysisResult>(rawResult);
   const [verificationNotice, setVerificationNotice] = useState<string | null>(null);
   const result = useNormalizedResult(workingResult, auditMeta);
@@ -936,24 +899,28 @@ export default function AnalysisResultView({ result: rawResult, reading, reportA
     loading: followupModel.loading, cost: followupModel.estimatedCost, error: followupModel.error,
   } : undefined;
   const readWorth = result.read_worth || computeReadWorth(result);
-  const readingLimit = 12;
   const reportLanguage = normalizeReportLanguage(result.meta.reportLanguage);
-  const fullReviewLabel = getReportText('fullReview', reportLanguage);
+  // Legacy introductions concatenate whole findings. Keep each one, including
+  // its validated citations, at the corresponding finding instead of repeating it.
+  const notes = new Map<number, ReportReading['paragraphs'][number]>();
+  const brief = isDeep(result) && !result.readerArticle ? {
+    ...reading,
+    paragraphs: reading.paragraphs.filter(paragraph => {
+      if (paragraph.text === result.oneSentenceConclusion || paragraph.text === result.newsSummary || paragraph.evidence.length !== 1) return true;
+      const index = result.keyFindings.findIndex(item => item.content === paragraph.text && item.title === paragraph.evidence[0].finding);
+      if (index < 0 || notes.has(index)) return true;
+      notes.set(index, paragraph);
+      return false;
+    }),
+  } : reading;
   const toolsLabel = getReportText('readerTools', reportLanguage);
   const showReportActions = !auditId || canUpdateVerification || isQuick(result);
 
   useEffect(() => {
-    const revealLinkedSection = () => {
-      const container = fullReport.current;
-      const target = document.getElementById(window.location.hash.slice(1));
-      if (container && target && container !== target && container.contains(target) && !container.open) {
-        container.open = true;
-        target.scrollIntoView();
-      }
-    };
-    revealLinkedSection();
-    window.addEventListener('hashchange', revealLinkedSection);
-    return () => window.removeEventListener('hashchange', revealLinkedSection);
+    // Audit data may arrive after the initial fragment navigation.
+    if (window.location.hash.startsWith('#report-')) {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+    }
   }, [auditId]);
 
   useEffect(() => {
@@ -971,26 +938,24 @@ export default function AnalysisResultView({ result: rawResult, reading, reportA
     <div className="motion-content-enter report-reading space-y-5">
       {verificationNotice && <div data-verification-toast role="status" className="rounded-lg border border-[var(--color-success)]/35 bg-[color-mix(in_srgb,var(--color-success)_10%,var(--color-surface))] px-3 py-2 text-xs font-bold text-[var(--color-success)]">{verificationNotice}</div>}
       <div className={isQuick(result) ? undefined : 'report-layout'}>
+        {!isQuick(result) && <ReadingNavigation language={result.meta.reportLanguage} contentRef={contentRef} />}
         <div ref={contentRef} className="report-content min-w-0">
           <ReportEmphasisContext.Provider value={isDeep(result) ? result.emphasisPhrases || [] : []}>
           <div className="space-y-4 sm:space-y-5">
-            <ReportBrief reading={reading} language={reportLanguage} />
+            <ReportBrief reading={brief} language={reportLanguage} conclusion={isDeep(result) ? result.oneSentenceConclusion : undefined} />
+            {!isQuick(result) && <ConclusionLayers report={result} />}
             {result.eventTimeline && <ReportEventTimeline timeline={result.eventTimeline} language={reportLanguage} />}
             {auditId && <ButtonLink variant="secondary" href="#report-followup">{getReportText('readerFollowup', reportLanguage)}</ButtonLink>}
-            {relatedCoverage}
-            <details ref={fullReport} id="report-complete-review" data-reading-section={fullReviewLabel} className="workspace-disclosure" suppressHydrationWarning>
-              <summary>{fullReviewLabel}</summary>
-              <div className="space-y-4 sm:space-y-5">
-                {reportActions}
-                {isQuick(result)
-                  ? <QuickReportView report={{ ...result, readingValue: readWorth.label, read_worth: readWorth }} questionAction={questionAction} />
-                  : <DeepReportView report={{ ...result, readingValue: readWorth.label, read_worth: readWorth }} originalContent={originalContent} displayLimit={readingLimit} auditId={auditId} canUpdateVerification={canUpdateVerification} onVerificationUpdated={handleVerificationUpdated} questionAction={questionAction} />}
-              </div>
-            </details>
+            <div id="report-complete-review" className="space-y-5">
+              {isQuick(result)
+                ? <QuickReportView report={{ ...result, readingValue: readWorth.label, read_worth: readWorth }} reading={reading} questionAction={questionAction} />
+                : <DeepReportView report={{ ...result, readingValue: readWorth.label, read_worth: readWorth }} reading={brief} notes={notes} originalContent={originalContent} auditId={auditId} canUpdateVerification={canUpdateVerification} onVerificationUpdated={handleVerificationUpdated} questionAction={questionAction} />}
+              {relatedCoverage}
+              {reportActions}
+            </div>
           </div>
           </ReportEmphasisContext.Provider>
         </div>
-        {!isQuick(result) && <ReadingNavigation language={result.meta.reportLanguage} contentRef={contentRef} />}
       </div>
       {auditId && <InteractiveQA ref={qa} auditId={auditId} activeModel={followupModel} onBusyChange={setIsAsking} messages={qaMessages} onMessagesChange={setQaMessages} />}
       {showReportActions && (
