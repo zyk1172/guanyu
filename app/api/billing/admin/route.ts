@@ -5,6 +5,7 @@ import { fulfillOrder, getOrCreateAppSetting, grantPointsDetailed, rejectOrder }
 import { cacheDel, cacheDelByPrefix, CACHE_KEYS } from '@/lib/cache';
 import { ensureRuntimeSchema } from '@/lib/db-bootstrap';
 import { notifyAccountAccessChanged, notifyCreditsGranted, notifyOrderDecision, sendTrackedEmail } from '@/lib/email';
+import { buildTransactionalEmail } from '@/lib/transactional-email-core.mjs';
 import { prisma } from '@/lib/prisma';
 import { calculateProAccessExpiry } from '@/lib/pro-access-core.mjs';
 import { encryptSecret } from '@/lib/secret';
@@ -265,9 +266,7 @@ export async function PATCH(request: NextRequest) {
       category: 'admin_message',
       userId,
       to: target.email,
-      subject,
-      text: message,
-      html: `<div style="font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;line-height:1.8;color:#111827;white-space:pre-wrap">${message.replace(/[<>&]/g, (char) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[char] || char))}</div>`,
+      ...buildTransactionalEmail({ subject, paragraphs: [message] }),
     });
     return NextResponse.json({ ok: true });
   }
