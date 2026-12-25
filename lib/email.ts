@@ -2,8 +2,9 @@ import { after } from 'next/server';
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import { mergeAdminRecipientEmails } from '@/lib/admin-recipient-core.mjs';
-import { buildPendingPaymentLines } from '@/lib/payment-notification-core.mjs';
-import { formatPaymentAmount, getPaymentMethodLabel } from '@/lib/payment-core.mjs';
+import { buildPendingPaymentDetails } from '@/lib/payment-notification-core.mjs';
+import { formatPaymentAmount } from '@/lib/payment-core.mjs';
+import { buildReportReadyEmail, buildTransactionalEmail, buildVerificationEmail } from '@/lib/transactional-email-core.mjs';
 import type { Prisma } from '@/lib/generated/prisma/client';
 import { decryptSecret, encryptSecret } from '@/lib/secret';
 import { directMailReceipt, getEmailProviderPlan, normalizeEmailError, smtpDeliveryFailure } from '@/lib/email-delivery-core.mjs';
@@ -22,16 +23,6 @@ export interface TrackedEmailInput extends SendEmailInput {
   userId?: string | null;
   auditId?: string | null;
   metadata?: Record<string, unknown>;
-}
-
-function escapeHtml(value: string | null | undefined) {
-  return String(value || '').replace(/[&<>"']/g, (char) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  }[char] || char));
 }
 
 function percentEncode(value: string) {
@@ -293,16 +284,7 @@ export async function sendRegisterCodeEmail(email: string, code: string) {
   return sendTrackedEmail({
     category: 'register_code',
     to: email,
-    subject: '观隅注册验证码',
-    text: `您的观隅注册验证码是 ${code}，10 分钟内有效。`,
-    html: `
-      <div style="font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;line-height:1.7;color:#111827">
-        <h2 style="margin:0 0 12px">观隅注册验证码</h2>
-        <p>您的验证码是：</p>
-        <div style="font-size:28px;font-weight:800;letter-spacing:6px;margin:12px 0;color:#312e81">${code}</div>
-        <p style="color:#6b7280">验证码 10 分钟内有效。如果不是您本人操作，请忽略此邮件。</p>
-      </div>
-    `,
+    ...buildVerificationEmail({ subject: '观隅注册验证码', code }),
   });
 }
 
@@ -310,9 +292,7 @@ export async function sendLoginCodeEmail(email: string, code: string) {
   return sendTrackedEmail({
     category: 'login_code',
     to: email,
-    subject: '观隅登录验证码',
-    text: `你的观隅登录验证码是 ${code}，10 分钟内有效。若不是你本人操作，请忽略此邮件。`,
-    html: `<div style="margin:0;padding:28px 16px;background:#f2ead9;font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;color:#2d251b;line-height:1.75"><main style="max-width:620px;margin:0 auto;background:#fffdf7;border:1px solid #dfcfad;border-radius:14px;padding:26px"><h1 style="margin:0 0 12px;font-size:22px">观隅登录验证码</h1><p style="margin:0">你的本次登录验证码为：</p><div style="margin:16px 0;font-size:30px;font-weight:900;letter-spacing:6px;color:#7a4f22">${escapeHtml(code)}</div><p style="margin:0;color:#5f5546">验证码 10 分钟内有效。若不是你本人操作，请忽略此邮件，不要将验证码提供给任何人。</p></main></div>`,
+    ...buildVerificationEmail({ subject: '观隅登录验证码', code }),
   });
 }
 
@@ -320,9 +300,11 @@ export async function sendPasswordResetCodeEmail(email: string, code: string) {
   return sendTrackedEmail({
     category: 'password_reset',
     to: email,
-    subject: '观隅密码重置验证码',
-    text: `你正在重置观隅账号密码。验证码是 ${code}，10 分钟内有效。若不是你本人操作，请忽略此邮件。`,
-    html: `<div style="margin:0;padding:28px 16px;background:#f2ead9;font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;color:#2d251b;line-height:1.75"><main style="max-width:620px;margin:0 auto;background:#fffdf7;border:1px solid #dfcfad;border-radius:14px;padding:26px"><h1 style="margin:0 0 12px;font-size:22px">重置观隅账号密码</h1><p style="margin:0">你正在申请重置密码。本次验证码为：</p><div style="margin:16px 0;font-size:30px;font-weight:900;letter-spacing:6px;color:#7a4f22">${escapeHtml(code)}</div><p style="margin:0;color:#5f5546">验证码 10 分钟内有效。若不是你本人操作，请忽略此邮件；旧密码不会因这封邮件而改变。</p></main></div>`,
+    ...buildVerificationEmail({
+      subject: '观隅密码重置验证码',
+      code,
+      context: '请在重置密码页面输入此验证码。',
+    }),
   });
 }
 
@@ -331,9 +313,12 @@ export async function queuePasswordChanged(tx: Prisma.TransactionClient, input: 
     category: 'password_changed',
     userId: input.userId,
     to: input.email,
-    subject: '观隅账号密码已修改',
-    text: '你的观隅账号密码刚刚被修改。若不是你本人操作，请立即通过找回密码流程重置密码并联系管理员。',
-    html: `<div style="margin:0;padding:28px 16px;background:#f2ead9;font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;color:#2d251b;line-height:1.75"><main style="max-width:620px;margin:0 auto;background:#fffdf7;border:1px solid #dfcfad;border-radius:14px;padding:26px"><h1 style="margin:0 0 12px;font-size:22px">账号密码已修改</h1><p style="margin:0">你的观隅账号密码刚刚被修改。</p><p style="margin:14px 0 0;color:#5f5546">若不是你本人操作，请立即通过找回密码流程重置密码，并联系管理员核查账号安全。</p><p style="margin:20px 0 0"><a href="${appUrl('/login')}" style="display:inline-block;background:#7a4f22;color:#fff;text-decoration:none;padding:10px 14px;border-radius:8px;font-weight:700">前往登录</a></p></main></div>`,
+    ...buildTransactionalEmail({
+      subject: '观隅账号密码已修改',
+      heading: '账号密码已修改',
+      paragraphs: ['你的观隅账号密码刚刚被修改。若非本人操作，请立即重置密码并联系管理员。'],
+      action: { label: '前往登录', url: appUrl('/login') },
+    }),
   }, tx);
 }
 
@@ -375,32 +360,15 @@ export async function queueWelcomeEmail(tx: Prisma.TransactionClient, email: str
   return queueTrackedEmail({
     category: 'welcome',
     to: email,
-    subject: '欢迎使用观隅：新闻叙事审视使用指南',
-    text: [
-      '欢迎使用观隅。',
-      '观隅用于帮助你阅读新闻时区分原文事实、报道主张、叙事框架、证据缺口和待核验问题。',
-      '使用方式：登录后粘贴新闻链接或正文，点击观隅分析；报告生成后可在我的审视中查看、追问、导出 Markdown。',
-      '重要免责声明：观隅输出不构成事实认定、法律意见、投资建议、医疗建议或任何专业意见；报告中的推断性内容仅供进一步核验参考。',
-    ].join('\n'),
-    html: `
-      <div style="font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;line-height:1.8;color:#2d251b;background:#f4ecd8;padding:24px">
-        <div style="max-width:640px;margin:0 auto;background:#fff8e8;border:1px solid #d8c7a8;border-radius:14px;padding:24px">
-          <h1 style="margin:0 0 8px;font-size:24px;color:#2d251b">欢迎来到观隅</h1>
-          <p style="margin:0 0 18px;color:#6f6252">看见新闻没有展开的一角。</p>
-          <p>观隅不是“替你判断真相”的工具，而是帮助你把新闻文本拆成：原文明确事实、报道主张、叙事框架、证据状态、信息缺口、利益关系和待核验问题。</p>
-          <h2 style="font-size:16px;margin-top:20px">快速使用</h2>
-          <ol>
-            <li>在首页粘贴新闻链接，或手动粘贴标题、来源和正文。</li>
-            <li>点击“开始观隅分析”，等待系统生成完整审视报告。</li>
-            <li>在“我的审视”查看历史记录，按需公开、隐藏、删除或导出 Markdown。</li>
-            <li>在报告页使用“继续追问”，围绕原文和报告进一步核验。</li>
-          </ol>
-          <h2 style="font-size:16px;margin-top:20px">重要免责声明</h2>
-          <p style="font-size:13px;color:#6f6252">观隅基于用户提交内容、账号配置和可用外部线索生成结构化报告。报告不构成事实认定、法律意见、投资建议、医疗建议、行政决定或任何专业意见。报告中的推断、替代解释、风险提示和待核验事项仅用于辅助阅读和进一步核查，不应直接视为已经证实的事实。涉及法律、财务、医疗、安全、公共事务等高影响决策时，请以原始文件、权威数据、专业人员意见和多方独立来源为准。</p>
-          <p style="margin-top:20px"><a href="${appUrl('/')}" style="display:inline-block;background:#7a4f22;color:#fff;text-decoration:none;padding:10px 16px;border-radius:10px;font-weight:700">打开观隅</a></p>
-        </div>
-      </div>
-    `,
+    ...buildTransactionalEmail({
+      subject: '欢迎使用观隅',
+      paragraphs: [
+        '在首页粘贴新闻链接或正文，即可开始分析。',
+        '在「我的审视」中查看报告、继续追问或导出。观隅帮助你区分原文陈述、推断和待核验的问题。',
+      ],
+      action: { label: '打开观隅', url: appUrl('/') },
+      note: '报告仅供辅助阅读和进一步核验，不构成事实认定、法律意见、投资或医疗建议、行政决定或其他专业意见。',
+    }),
   }, tx);
 }
 
@@ -424,45 +392,25 @@ export async function notifyAdminsPendingOrder(input: {
   if (recipients.length === 0) return { accepted: false, provider: 'no-recipient' };
 
   const amount = formatPaymentAmount(input.amountCents, input.currency);
-  const paymentMethodLabel = getPaymentMethodLabel(input.paymentMethod);
-  const detailLines = buildPendingPaymentLines(input);
   const accountLabel = input.userName ? `${input.userName} <${input.userEmail || input.userId}>` : (input.userEmail || input.userId);
   const orderCreatedAt = new Date(input.orderCreatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
+  const mail = buildTransactionalEmail({
+    subject: `观隅待确认订单：${input.packageName} / ${amount}`,
+    heading: '有一笔新订单待确认',
+    details: [
+      ['用户', accountLabel],
+      ['账号 ID', input.userId],
+      ['当前套餐', input.planType || 'free'],
+      ['当前点数', formatPointBalance(input.creditBalance, input.creditBalanceCents)],
+      ...buildPendingPaymentDetails(input),
+      ['下单时间', orderCreatedAt],
+    ],
+    action: { label: '进入账号管理', url: appUrl('/account') },
+  });
   const results = await Promise.all(recipients.map((recipient) => sendTrackedEmail({
     category: 'order_submitted',
     to: recipient,
-    subject: `观隅待确认订单：${input.packageName} / ${amount}`,
-    text: [
-      '有新的观隅付款订单等待确认。',
-      `用户：${accountLabel}`,
-      `账号 ID：${input.userId}`,
-      `当前套餐：${input.planType || 'free'}`,
-      `当前点数：${formatPointBalance(input.creditBalance, input.creditBalanceCents)}`,
-      ...detailLines,
-      `下单时间：${orderCreatedAt}`,
-      `管理入口：${appUrl('/account')}`,
-    ].join('\n'),
-    html: `
-      <div style="font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;line-height:1.7;color:#111827">
-        <h2 style="margin:0 0 12px">观隅待确认订单</h2>
-        <table style="border-collapse:collapse;width:100%;max-width:640px;font-size:14px">
-          <tbody>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">订单 ID</td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(input.orderId)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">用户</td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(accountLabel)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">账号 ID</td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(input.userId)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">当前套餐</td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(input.planType || 'free')}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">当前点数</td><td style="padding:8px;border:1px solid #e5e7eb">${formatPointBalance(input.creditBalance, input.creditBalanceCents)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">套餐</td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(input.packageName)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">金额</td><td style="padding:8px;border:1px solid #e5e7eb">${amount}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">点数</td><td style="padding:8px;border:1px solid #e5e7eb">${input.points}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">付款方式</td><td style="padding:8px;border:1px solid #e5e7eb">${paymentMethodLabel}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">付款备注</td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(input.paymentNote || '未填写')}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">下单时间</td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(orderCreatedAt)}</td></tr>
-          </tbody>
-        </table>
-        <p style="margin-top:16px"><a href="${appUrl('/account')}" style="background:#111827;color:#fff;text-decoration:none;padding:9px 14px;border-radius:8px;font-weight:700">进入账号管理确认</a></p>
-      </div>
-    `,
+    ...mail,
   })));
   return { accepted: results.some((result) => result.accepted), provider: results.find((result) => result.accepted)?.provider || 'none' };
 }
@@ -479,32 +427,16 @@ export async function notifyUserPendingOrder(input: {
 }) {
   if (!input.userEmail) return { accepted: false, provider: 'no-recipient' };
 
-  const detailLines = buildPendingPaymentLines(input);
   return sendTrackedEmail({
     category: 'order_submitted',
     to: input.userEmail,
-    subject: `观隅订单已提交，等待确认：${input.packageName}`,
-    text: [
-      '你的观隅付款订单已提交，正在等待管理员人工确认。',
-      ...detailLines,
-      '确认后，点数或买断权限会自动写入你的账号。若付款信息有误，请联系管理员并提供订单 ID。',
-    ].join('\n'),
-    html: `
-      <div style="font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;line-height:1.7;color:#111827">
-        <h2 style="margin:0 0 12px">观隅订单已提交</h2>
-        <p>你的付款订单已提交，正在等待管理员人工确认。</p>
-        <table style="border-collapse:collapse;width:100%;max-width:640px;font-size:14px">
-          <tbody>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">订单 ID</td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(input.orderId)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">套餐</td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(input.packageName)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">金额</td><td style="padding:8px;border:1px solid #e5e7eb">${formatPaymentAmount(input.amountCents, input.currency)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">付款方式</td><td style="padding:8px;border:1px solid #e5e7eb">${getPaymentMethodLabel(input.paymentMethod)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:700">付款备注</td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(input.paymentNote || '未填写')}</td></tr>
-          </tbody>
-        </table>
-        <p style="margin-top:16px">确认后，点数或买断权限会自动写入你的账号。若付款信息有误，请联系管理员并提供订单 ID。</p>
-      </div>
-    `,
+    ...buildTransactionalEmail({
+      subject: `观隅订单已提交，等待确认：${input.packageName}`,
+      heading: '订单已提交',
+      paragraphs: ['付款订单正在等待管理员确认，确认后权益会自动写入你的账号。'],
+      details: buildPendingPaymentDetails(input),
+      note: '若付款信息有误，请联系管理员并提供订单 ID。',
+    }),
   });
 }
 
@@ -514,14 +446,10 @@ export async function queueReportCompleted(tx: Prisma.TransactionClient, auditId
     select: { id: true, userId: true, reportLanguage: true, user: { select: { email: true, emailVerified: true } } },
   });
   if (!audit?.user.emailVerified) return;
-  const url = appUrl(`/audits/${encodeURIComponent(audit.id)}`);
-  const zh = (audit.reportLanguage || '').startsWith('zh');
-  const subject = zh ? '观隅报告已完成' : 'Your Guanyu report is ready';
+  const reportUrl = appUrl(`/audits/${encodeURIComponent(audit.id)}`);
   await queueTrackedEmail({
+    ...buildReportReadyEmail({ reportUrl, language: audit.reportLanguage || '' }),
     to: audit.user.email,
-    subject,
-    text: `${subject}\n${url}`,
-    html: `<p>${subject}</p><p><a href="${escapeHtml(url)}">${zh ? '查看报告' : 'View report'}</a></p>`,
     category: 'report_completed',
     userId: audit.userId,
     auditId: audit.id,
@@ -543,9 +471,13 @@ export async function notifyAccountAccessChanged(input: {
     category: input.isBanned ? 'account_banned' : 'account_unbanned',
     userId: input.userId,
     to: input.email,
-    subject,
-    text: [headline, message, input.reason ? `说明：${input.reason}` : ''].filter(Boolean).join('\n'),
-    html: `<div style="margin:0;padding:28px 16px;background:#f2ead9;font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;color:#2d251b;line-height:1.75"><main style="max-width:620px;margin:0 auto;background:#fffdf7;border:1px solid #dfcfad;border-radius:14px;padding:26px"><h1 style="margin:0 0 12px;font-size:22px">${escapeHtml(headline)}</h1><p style="margin:0;color:#5f5546">${escapeHtml(message)}</p>${input.reason ? `<p style="margin:16px 0 0;padding:12px;border-left:3px solid #b98c4c;background:#f8f0df">说明：${escapeHtml(input.reason)}</p>` : ''}<p style="margin:20px 0 0"><a href="${appUrl('/login')}" style="display:inline-block;background:#7a4f22;color:#fff;text-decoration:none;padding:10px 14px;border-radius:8px;font-weight:700">打开观隅</a></p></main></div>`,
+    ...buildTransactionalEmail({
+      subject,
+      heading: headline,
+      paragraphs: [message],
+      details: input.reason ? [['说明', input.reason]] : [],
+      action: { label: '打开观隅', url: appUrl('/login') },
+    }),
   });
 }
 
@@ -560,9 +492,11 @@ export async function notifyCreditsGranted(input: {
     category: 'credits_granted',
     userId: input.userId,
     to: input.email,
-    subject: '观隅点数已到账',
-    text: `已为你的观隅账号增加 ${input.points} 点。当前可用点数：${input.balance} 点。\n原因：${input.reason}`,
-    html: `<div style="margin:0;padding:28px 16px;background:#f2ead9;font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;color:#2d251b;line-height:1.75"><main style="max-width:620px;margin:0 auto;background:#fffdf7;border:1px solid #dfcfad;border-radius:14px;padding:26px"><h1 style="margin:0 0 12px;font-size:22px">观隅点数已到账</h1><p style="margin:0">本次增加 <strong style="font-size:20px;color:#7a4f22">${input.points} 点</strong>，当前可用点数为 <strong>${input.balance} 点</strong>。</p><p style="margin:14px 0 0;color:#5f5546">原因：${escapeHtml(input.reason)}</p><p style="margin:20px 0 0"><a href="${appUrl('/account')}" style="display:inline-block;background:#7a4f22;color:#fff;text-decoration:none;padding:10px 14px;border-radius:8px;font-weight:700">查看账号点数</a></p></main></div>`,
+    ...buildTransactionalEmail({
+      subject: '观隅点数已到账',
+      details: [['本次增加', `${input.points} 点`], ['当前可用', `${input.balance} 点`], ['原因', input.reason]],
+      action: { label: '查看账号点数', url: appUrl('/account') },
+    }),
   });
 }
 
@@ -581,9 +515,12 @@ export async function notifyOrderDecision(input: {
     category: input.confirmed ? 'order_confirmed' : 'order_rejected',
     userId: input.userId,
     to: input.email,
-    subject,
-    text: [message, input.adminNote ? `管理员说明：${input.adminNote}` : ''].filter(Boolean).join('\n'),
-    html: `<div style="margin:0;padding:28px 16px;background:#f2ead9;font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;color:#2d251b;line-height:1.75"><main style="max-width:620px;margin:0 auto;background:#fffdf7;border:1px solid #dfcfad;border-radius:14px;padding:26px"><h1 style="margin:0 0 12px;font-size:22px">${escapeHtml(subject)}</h1><p style="margin:0">${escapeHtml(message)}</p>${input.adminNote ? `<p style="margin:16px 0 0;padding:12px;border-left:3px solid #b98c4c;background:#f8f0df">管理员说明：${escapeHtml(input.adminNote)}</p>` : ''}<p style="margin:20px 0 0"><a href="${appUrl('/account')}" style="display:inline-block;background:#7a4f22;color:#fff;text-decoration:none;padding:10px 14px;border-radius:8px;font-weight:700">打开账号管理</a></p></main></div>`,
+    ...buildTransactionalEmail({
+      subject,
+      paragraphs: [message],
+      details: input.adminNote ? [['管理员说明', input.adminNote]] : [],
+      action: { label: '查看账号', url: appUrl('/account') },
+    }),
   });
 }
 
@@ -602,48 +539,24 @@ export async function notifyAdminsFeedback(input: {
   const accountLabel = input.userName
     ? `${input.userName} <${input.userEmail || input.userId}>`
     : (input.userEmail || input.userId);
-  const subject = `观隅用户反馈：${input.category}`;
-  const text = [
-    '收到一条新的观隅用户反馈。',
-    `反馈类型：${input.category}`,
-    `反馈用户：${accountLabel}`,
-    `账号 ID：${input.userId}`,
-    `提交时间：${submittedAt}`,
-    '',
-    '反馈内容：',
-    input.message,
-    '',
-    `管理入口：${appUrl('/account')}`,
-  ].join('\n');
-  const html = `
-    <div style="margin:0;padding:28px 16px;background:#f2ead9;font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;color:#2d251b;line-height:1.75">
-      <main style="max-width:680px;margin:0 auto;background:#fffdf7;border:1px solid #dfcfad;border-radius:14px;padding:26px">
-        <p style="margin:0 0 6px;color:#7a4f22;font-size:12px;font-weight:800;letter-spacing:1px">GUANYU FEEDBACK</p>
-        <h1 style="margin:0 0 16px;font-size:22px">收到新的用户反馈</h1>
-        <table style="border-collapse:collapse;width:100%;font-size:14px">
-          <tbody>
-            <tr><td style="padding:8px;border:1px solid #e1d2b1;font-weight:700;width:104px">反馈类型</td><td style="padding:8px;border:1px solid #e1d2b1">${escapeHtml(input.category)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e1d2b1;font-weight:700">反馈用户</td><td style="padding:8px;border:1px solid #e1d2b1">${escapeHtml(accountLabel)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e1d2b1;font-weight:700">账号 ID</td><td style="padding:8px;border:1px solid #e1d2b1;word-break:break-all">${escapeHtml(input.userId)}</td></tr>
-            <tr><td style="padding:8px;border:1px solid #e1d2b1;font-weight:700">提交时间</td><td style="padding:8px;border:1px solid #e1d2b1">${escapeHtml(submittedAt)}</td></tr>
-          </tbody>
-        </table>
-        <section style="margin-top:18px;padding:16px;background:#f8f0df;border-left:4px solid #7a4f22;border-radius:8px">
-          <div style="margin:0 0 7px;font-size:14px;font-weight:800">反馈内容</div>
-          <div style="white-space:pre-wrap;word-break:break-word;color:#3f3529">${escapeHtml(input.message)}</div>
-        </section>
-        <p style="margin:20px 0 0"><a href="${appUrl('/account')}" style="display:inline-block;background:#7a4f22;color:#fff;text-decoration:none;padding:10px 14px;border-radius:8px;font-weight:700">打开账号管理</a></p>
-      </main>
-    </div>
-  `;
+  const mail = buildTransactionalEmail({
+    subject: `观隅用户反馈：${input.category}`,
+    heading: '收到新的用户反馈',
+    paragraphs: [input.message],
+    details: [
+      ['反馈类型', input.category],
+      ['反馈用户', accountLabel],
+      ['账号 ID', input.userId],
+      ['提交时间', submittedAt],
+    ],
+    action: { label: '进入账号管理', url: appUrl('/account') },
+  });
 
   const results = await Promise.all(recipients.map((recipient) => sendTrackedEmail({
     category: 'feedback_submitted',
     to: recipient,
     userId: input.userId,
-    subject,
-    text,
-    html,
+    ...mail,
     metadata: {
       recipientRole: 'administrator',
       feedbackCategory: input.category,

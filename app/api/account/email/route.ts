@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { verifyEmailCodeTx } from '@/lib/captcha';
 import { setSessionCookie } from '@/lib/session-cookie';
 import { scheduleEmailDelivery, queueTrackedEmail, queueWelcomeEmail } from '@/lib/email';
+import { buildTransactionalEmail } from '@/lib/transactional-email-core.mjs';
 import { grantSignupBonusTx } from '@/lib/billing';
 import { AccessError, accessError, emailSchema, guardAccountRequest, readAccessJson, requireAccount, requireRecentAuth, reserveAccessAttempt } from '@/lib/access';
 
@@ -60,7 +61,16 @@ export async function PATCH(request: Request) {
         await grantSignupBonusTx(tx, user.id);
         await queueWelcomeEmail(tx, result.email);
       } else {
-        await queueTrackedEmail({ category: 'security_notice', userId: user.id, to: user.email!, subject: '观隅账号邮箱已修改', text: '你的观隅账号邮箱已修改。其他设备已退出登录。若不是你本人操作，请立即联系管理员。', html: '<p>你的观隅账号邮箱已修改，其他设备已退出登录。若不是你本人操作，请立即联系管理员。</p>' }, tx);
+        await queueTrackedEmail({
+          category: 'security_notice',
+          userId: user.id,
+          to: user.email!,
+          ...buildTransactionalEmail({
+            subject: '观隅账号邮箱已修改',
+            heading: '账号邮箱已修改',
+            paragraphs: ['你的观隅账号邮箱已修改，其他设备已退出登录。若非本人操作，请立即联系管理员。'],
+          }),
+        }, tx);
       }
       return result;
     });

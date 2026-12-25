@@ -9,7 +9,7 @@ import { buildTavilySearchRequest, normalizeTavilySearchResponse } from '../lib/
 import { buildSerperSearchRequest, normalizeSerperSearchResponse } from '../lib/serper-core.mjs';
 import { getUiText, normalizeUiLanguage, UI_LANGUAGE_OPTIONS } from '../lib/ui-language-core.mjs';
 import { getPaymentMethodLabel, isSupportedPaymentMethod, normalizePaymentReference } from '../lib/payment-core.mjs';
-import { buildPendingPaymentLines } from '../lib/payment-notification-core.mjs';
+import { buildPendingPaymentDetails } from '../lib/payment-notification-core.mjs';
 import { buildReportLanguageSystemGuard, hasUnexpectedChineseReportProse } from '../lib/report-language-core.mjs';
 import { getPaymentPackageDefinition } from '../lib/payment-package-core.mjs';
 import { calculateProAccessExpiry } from '../lib/pro-access-core.mjs';
@@ -20,6 +20,7 @@ import {
   getReasoningDepthInstruction,
 } from '../lib/reasoning-depth-core.mjs';
 import { buildReportCompletionEmail } from '../lib/report-email-core.mjs';
+import { buildReportReadyEmail, buildTransactionalEmail, buildVerificationEmail } from '../lib/transactional-email-core.mjs';
 import { applyModelSourceCleanup, numberSourceLines } from '../lib/source-content-cleanup.mjs';
 import { EXPORT_LANGUAGES, exportCopy, exportFieldLabel, exportLocalizedValue, getExportBrand } from '../lib/export-language-core.mjs';
 import {
@@ -333,15 +334,15 @@ test('Creem receipt references preserve provider IDs and case', () => {
 });
 
 test('pending payment notifications identify manual payment channels', () => {
-  const alipayLines = buildPendingPaymentLines({
+  const alipayDetails = Object.fromEntries(buildPendingPaymentDetails({
     orderId: 'order_alipay',
     packageName: '30 点套餐',
     amountCents: 600,
     points: 30,
     paymentMethod: 'alipay_qr',
     paymentNote: '支付宝昵称 zyk',
-  });
-  const paypalLines = buildPendingPaymentLines({
+  }));
+  const paypalDetails = Object.fromEntries(buildPendingPaymentDetails({
     orderId: 'order_paypal',
     packageName: '买断套餐',
     amountCents: 3000,
@@ -349,13 +350,14 @@ test('pending payment notifications identify manual payment channels', () => {
     points: 0,
     paymentMethod: 'paypal_qr',
     paymentNote: 'PayPal transfer 10:30',
-  });
+  }));
 
-  assert.equal(alipayLines.includes('付款方式：支付宝收款码'), true);
-  assert.equal(paypalLines.includes('付款方式：PayPal 收款码'), true);
-  assert.equal(paypalLines.includes('付款备注：PayPal transfer 10:30'), true);
-  assert.equal(paypalLines.includes('金额：$30.00 USD'), true);
-  assert.ok(buildPendingPaymentLines({
+  assert.equal(alipayDetails['付款方式'], '支付宝收款码');
+  assert.equal(paypalDetails['付款方式'], 'PayPal 收款码');
+  assert.equal(paypalDetails['付款备注'], 'PayPal transfer 10:30');
+  assert.equal(paypalDetails['金额'], '$30.00 USD');
+  assert.equal(paypalDetails['点数'], 0);
+  const creemDetails = Object.fromEntries(buildPendingPaymentDetails({
     orderId: 'order_creem',
     packageName: '专业点数包',
     amountCents: 899,
@@ -363,7 +365,8 @@ test('pending payment notifications identify manual payment channels', () => {
     points: 80,
     paymentMethod: 'creem',
     paymentNote: 'ord_AbCd1234',
-  }).includes('付款方式：Creem'));
+  }));
+  assert.equal(creemDetails['付款方式'], 'Creem');
 });
 
 test('English report guard rejects Chinese prose while allowing fixed enum values', () => {
@@ -610,6 +613,42 @@ test('completion email contains a structured full report in the selected languag
   assert.match(english.subject, /analysis complete/i);
   assert.match(english.html, /News summary/);
   assert.doesNotMatch(english.html, /新闻简要总结/);
+});
+
+test('transactional emails keep the same details in plain text and HTML and escape dynamic content', () => {
+  const email = buildTransactionalEmail({
+    subject: '通知 <草稿>',
+    paragraphs: ['第一行\n第二行 & 内容'],
+    details: [['付款备注', '<img src=x>\n第二行'], ['点数', 0]],
+    action: { label: '查看订单', url: 'https://example.com/account?a=1&b=2' },
+  });
+  assert.match(email.text, /付款备注：<img src=x>\n第二行/);
+  assert.match(email.text, /点数：0/);
+  assert.match(email.html, /通知 &lt;草稿&gt;/);
+  assert.match(email.html, /第一行<br>第二行 &amp; 内容/);
+  assert.match(email.html, /&lt;img src=x&gt;<br>第二行/);
+  assert.match(email.html, /href="https:\/\/example\.com\/account\?a=1&amp;b=2"/);
+  assert.doesNotMatch(email.html, /<img/);
+});
+
+test('verification and report ready emails put their primary task in both email formats', () => {
+  const verification = buildVerificationEmail({ subject: '观隅注册验证码', code: '052384' });
+  assert.equal(verification.subject, '观隅注册验证码');
+  assert.match(verification.html, /<h1[^>]*>注册验证码<\/h1>/);
+  for (const body of [verification.text, verification.html]) {
+    assert.match(body, /052384/);
+    assert.match(body, /10 分钟/);
+  }
+
+  const reportUrl = 'https://example.com/audits/private-report';
+  const chinese = buildReportReadyEmail({ reportUrl, language: 'zh-CN' });
+  const english = buildReportReadyEmail({ reportUrl, language: 'en-US' });
+  assert.match(chinese.html, /查看报告/);
+  assert.match(english.html, /View report/);
+  for (const email of [chinese, english]) {
+    assert.match(email.html, /href="https:\/\/example\.com\/audits\/private-report"/);
+    assert.ok(email.text.includes(reportUrl));
+  }
 });
 
 test('English report chrome translates fixed Chinese schema enums and metadata labels', () => {
