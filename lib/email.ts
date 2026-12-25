@@ -148,6 +148,7 @@ async function sendWithSmtp(input: SendEmailInput) {
   const fromName = process.env.SMTP_FROM_NAME || '观隅';
   const result = await transporter.sendMail({
     from: { name: fromName, address: fromAddress },
+    replyTo: process.env.SMTP_REPLY_TO?.trim() || undefined,
     to: input.to,
     subject: input.subject,
     text: input.text,
