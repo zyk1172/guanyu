@@ -58,6 +58,7 @@ SMTP_USER=system@your-domain.example
 SMTP_PASS=your-smtp-password-or-token
 SMTP_FROM=system@your-domain.example
 SMTP_FROM_NAME=观隅
+SMTP_REPLY_TO=support@your-domain.example
 ADMIN_NOTIFY_EMAILS=admin@example.com
 ```
 
