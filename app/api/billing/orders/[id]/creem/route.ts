@@ -1,3 +1,5 @@
+import { CHECKOUT_EXPIRED } from '@/lib/order-expiration';
+import { expireUnpaidOrders } from '@/lib/expire-orders';
 import { getCurrentUser } from '@/lib/auth';
 import { CHECKOUT_HEADERS, CHECKOUT_PENDING, checkoutOrderSelect, openCreemCheckout, orderCheckoutChannel } from '@/lib/checkout';
 import { creemOrderReturnUrl, creemSessionUrl, getCreemConfig, requestCreemSession } from '@/lib/creem';
@@ -21,10 +23,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!user) return Response.json({ error: '请先登录。' }, { status: 401, headers });
 
   const { id } = await params;
+  if (id.length <= 100) await expireUnpaidOrders({ id, userId: user.id });
   const order = id.length <= 100 && await prisma.purchaseOrder.findFirst({
     where: { id, userId: user.id, paymentMethod: 'creem' },
     select: sessionFields,
   });
+  if (order && order.status === CHECKOUT_EXPIRED) return checkoutError('订单已过期，请返回点数充值重新下单。', 409);
   if (!order || order.status !== CHECKOUT_PENDING) return checkoutError('此订单的 Creem 付款入口不可用。', 404);
 
   if (order.creemProductId) {
@@ -47,7 +51,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         }
       }
       if (session?.status === 'completed' || session?.status === 'processing') return redirect(creemOrderReturnUrl(config, id));
-      if (session?.status === 'expired') return checkoutError('此付款链接已过期。请在我的订单中取消未付款订单，再重新下单。', 409);
+      if (session?.status === 'expired') return checkoutError('此付款链接已过期。请返回点数充值重新下单。', 409);
       const location = session && creemSessionUrl(session, order.creemProductId);
       if (location) return redirect(location);
     } catch {

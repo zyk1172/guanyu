@@ -1,4 +1,4 @@
-import { coverSize, titleLines } from './report-title-page';
+import { coverSize, firstLineIndent, titleLines } from './report-title-page';
 import sharp from 'sharp';
 import path from 'node:path';
 import PDFDocument from 'pdfkit';
@@ -50,7 +50,7 @@ export async function renderPdfExport(report: ReportExport, photo?: Buffer): Pro
       doc.x = PAGE.left + inset;
       const runs = verbatim ? [{ text: block, bold: false }] : getReportEmphasisRuns(block, report.emphasisPhrases);
       runs.forEach((run, index) => font(size, color, run.bold).text(run.text, {
-        width: WIDTH - inset, lineGap: 5, continued: index < runs.length - 1,
+        width: WIDTH - inset, lineGap: 5, indent: inset ? 0 : firstLineIndent(size, report.language), continued: index < runs.length - 1,
       }));
       doc.moveDown(0.5);
     }
@@ -116,8 +116,18 @@ export async function renderPdfExport(report: ReportExport, photo?: Buffer): Pro
   const titleHeight = doc.heightOfString(title, centered);
   doc.text(title, PAGE.left, 321 - titleHeight / 2, centered);
   doc.moveTo(238, 493).lineTo(357, 493).lineWidth(0.65).stroke(MUTED);
-  const metadata = [report.sourceLabel + '    ' + report.source, report.dateLabel + '    ' + report.publicationDate];
-  font(11, MUTED).text(metadata.join('\n'), PAGE.left, 534, centered);
+  const metadata = [[report.sourceLabel, report.source], [report.dateLabel, report.publicationDate]];
+  font(11, MUTED);
+  const labelWidth = Math.max(...metadata.map(([label]) => doc.widthOfString(label)));
+  const valueWidth = Math.min(WIDTH - labelWidth - 30, Math.max(115, ...metadata.map(([, value]) => doc.widthOfString(value))));
+  const labelX = (PAGE.width - labelWidth - 24 - valueWidth) / 2;
+  const valueX = labelX + labelWidth + 24;
+  let metadataY = 534;
+  for (const [label, value] of metadata) {
+    doc.text(label, labelX, metadataY, { width: labelWidth + 2, align: 'center' });
+    doc.text(value, valueX, metadataY, { width: valueWidth, lineGap: 3 });
+    metadataY = doc.y + 10;
+  }
   font(13, INK, true).text('Guanyu 观隅', PAGE.left, 716, centered);
   doc.addPage();
   const chapters = report.reading.entries.length || photo
@@ -148,7 +158,7 @@ export async function renderPdfExport(report: ReportExport, photo?: Buffer): Pro
   if (chapters.length) doc.addPage();
   font(13, ACCENT, true).text(report.grade, PAGE.left, doc.y, { width: WIDTH });
   doc.moveDown(0.25);
-  plain(report.reason, 11);
+  prose(report.reason, false, 11);
   if (report.original) plain(report.original.label, 9.5, ACCENT, report.original.href);
   if (report.reading.entries.length || photo) {
     chapter('article', report.reading.title);

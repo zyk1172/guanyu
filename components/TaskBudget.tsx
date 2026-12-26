@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { offerCreditRecharge } from './CreditRechargeGuide';
+import { Button } from './ui/controls';
 import { useUiLanguage } from './LanguageProvider';
 import { getWorkspaceCopy } from '@/lib/workspace-copy';
 import { formatCreditCents } from '@/lib/platform-model-core.mjs';
@@ -16,7 +18,7 @@ const COPY = {
   'en-US': ['Task and follow-up costs', 'Analysis', 'Each question', 'Each export', 'credits', 'Unavailable', 'Confirming costs…', 'Costs unavailable. Check model settings and retry.', 'Insufficient credits. View the example or purchase credits.', 'Analysis is charged after a report is saved. Failed analysis is not charged. Questions and exports are charged separately; reserved credits are refunded on failure.', 'Your API provider charges model usage separately. Exports still use platform credits.', 'View example', 'Model and credit settings'],
 };
 
-export default function TaskBudget({ compact = false, onAvailabilityChange, onAnalysisQuoteChange, refresh = 0 }: { compact?: boolean; onAvailabilityChange?: (ready: boolean) => void; onAnalysisQuoteChange?: (quote: AnalysisQuote | null) => void; refresh?: number }) {
+export default function TaskBudget({ compact = false, onAvailabilityChange, onShortageChange, onAnalysisQuoteChange, refresh = 0 }: { compact?: boolean; onAvailabilityChange?: (ready: boolean) => void; onShortageChange?: (short: boolean) => void; onAnalysisQuoteChange?: (quote: AnalysisQuote | null) => void; refresh?: number }) {
   const { language, t } = useUiLanguage();
   const { status } = useSession();
   const w = getWorkspaceCopy(language);
@@ -24,6 +26,12 @@ export default function TaskBudget({ compact = false, onAvailabilityChange, onAn
   const [quote, setQuote] = useState<Quote | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [focusVersion, setFocusVersion] = useState(0);
+  useEffect(() => {
+    const refreshQuote = () => setFocusVersion(version => version + 1);
+    window.addEventListener('focus', refreshQuote);
+    return () => window.removeEventListener('focus', refreshQuote);
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true); setFailed(false); setQuote(null);
@@ -33,8 +41,11 @@ export default function TaskBudget({ compact = false, onAvailabilityChange, onAn
       .catch(() => { if (!controller.signal.aborted) setFailed(true); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [status, refresh]);
+  }, [status, refresh, focusVersion]);
   const analysis = quote?.prices.find((price) => price.operation === 'analysis');
+  const balance = quote?.balanceCents;
+  const shortage = !!analysis?.available && analysis.costCents !== null && balance != null && balance < analysis.costCents;
+  useEffect(() => { onShortageChange?.(shortage); }, [shortage, onShortageChange]);
   useEffect(() => {
     onAvailabilityChange?.(Boolean(!loading && !failed && analysis?.available && analysis.costCents !== null && (quote?.balanceCents === null || (quote?.balanceCents ?? 0) >= analysis.costCents)));
   }, [loading, failed, analysis, quote?.balanceCents, onAvailabilityChange]);
@@ -65,9 +76,11 @@ export default function TaskBudget({ compact = false, onAvailabilityChange, onAn
       </summary>
       {details}
     </details>
+    {shortage && <Button variant="ghost" onClick={offerCreditRecharge}>{t('nav.recharge')}</Button>}
     {quote?.balanceCents !== null && quote?.balanceCents !== undefined && <p className="mb-2 text-xs text-[var(--color-text-muted)]">{t('billing.remainingCredits', undefined, { credits: formatCreditCents(quote.balanceCents) })}</p>}
     {quote?.source === 'custom' && <p className="mb-2 text-xs text-[var(--color-text-muted)]">{c[10]}</p>}
     {!loading && failed && <p className="text-xs text-[var(--color-danger)]" role="alert">{c[7]}</p>}
+    {shortage && <Button variant="ghost" onClick={offerCreditRecharge}>{t('nav.recharge')}</Button>}
     {quote?.balanceCents !== null && quote?.balanceCents !== undefined && analysis?.costCents !== null && analysis?.costCents !== undefined && quote.balanceCents < analysis.costCents && <p className="text-xs text-[var(--color-warning)]" role="status">{c[8]}</p>}
   </section>;
 }

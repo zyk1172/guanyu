@@ -1,7 +1,8 @@
 import type { PurchaseOrder } from '@/lib/generated/prisma/client';
 import { getPaymentUrl, getProduct, type CheckoutPaymentMethod, type ProductId } from './product-catalog';
 
-export const CHECKOUT_PENDING = 'CHECKOUT_PENDING';
+import { CHECKOUT_PENDING } from './order-expiration';
+export { CHECKOUT_PENDING } from './order-expiration';
 export const CHECKOUT_HEADERS = { 'Cache-Control': 'private, no-store' };
 
 const CREEM_HOST = 'www.creem.io';

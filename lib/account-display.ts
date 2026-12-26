@@ -7,6 +7,7 @@ const ORDER_STATUS: Record<string, Label> = {
   PAID: ['已确认付款，待到账', 'Payment confirmed, awaiting fulfillment'],
   FULFILLED: ['点数已到账', 'Credits delivered'],
   CANCELLED: ['已取消', 'Cancelled'],
+  EXPIRED: ['已过期', 'Expired'],
   REJECTED: ['未通过核对', 'Rejected'],
   REFUNDED: ['已退款', 'Refunded'],
 };

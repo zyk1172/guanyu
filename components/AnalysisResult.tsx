@@ -1,5 +1,6 @@
 'use client';
 
+import { offerCreditRecharge } from './CreditRechargeGuide';
 import ReportEventTimeline from '@/components/ReportEventTimeline';
 
 import { shortReadingReason } from '@/lib/reading-summary';
@@ -548,6 +549,7 @@ function ReportActions({ report, originalContent, qaMessages, auditId }: { repor
         body: JSON.stringify({ format, includeOriginal: withOriginal }),
       });
       const data = await response.json();
+      if (response.status === 402) offerCreditRecharge();
       if (!response.ok) throw new Error(data.error || failure);
       if (format === 'MARKDOWN' && typeof data.content === 'string') saveMarkdown(data.content, data.filename);
       else if (format !== 'MARKDOWN' && data.downloadUrl) saveFile(data.downloadUrl, data.filename);
@@ -575,6 +577,9 @@ function ReportActions({ report, originalContent, qaMessages, auditId }: { repor
       </Button>
 
 
+      <p className="w-full text-sm text-[var(--color-text-muted)]">
+        {language.startsWith('zh') ? 'Markdown 用编辑器的预览模式阅读。' : 'Use your editor’s Markdown preview to read the formatted report.'}
+      </p>
       {exportError && <span role="alert" className="w-full text-sm text-[var(--color-danger)]">{exportError}</span>}
       </div>
       </Dialog>

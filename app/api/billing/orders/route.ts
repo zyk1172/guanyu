@@ -1,3 +1,5 @@
+import { expireUnpaidOrders } from '@/lib/expire-orders';
+import { CHECKOUT_EXPIRED } from '@/lib/order-expiration';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
@@ -18,6 +20,7 @@ const inputSchema = z.object({
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser(request);
   if (!user) return NextResponse.json({ error: '请先登录。' }, { status: 401, headers: CHECKOUT_HEADERS });
+  await expireUnpaidOrders({ userId: user.id });
   const orders = await prisma.purchaseOrder.findMany({
     where: { userId: user.id }, orderBy: { createdAt: 'desc' }, take: 20, select: checkoutOrderSelect,
   });
@@ -41,10 +44,12 @@ export async function POST(request: NextRequest) {
   try {
     const result = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`guanyu-order-create:${user.id}`}))`;
+      await expireUnpaidOrders({ userId: user.id }, tx);
       const existing = await tx.purchaseOrder.findUnique({
         where: { userId_clientRequestId: { userId: user.id, clientRequestId } },
       });
       if (existing) {
+        if (existing.status === CHECKOUT_EXPIRED) return { status: 409, code: 'ORDER_EXPIRED', error: '该订单已过期，请重新下单。' };
         return existing.productId === productId && existing.paymentMethod === paymentMethod
           ? { id: existing.id }
           : { status: 409, error: '订单请求与已保存的套餐不一致，请刷新后重试。' };
@@ -89,7 +94,7 @@ export async function POST(request: NextRequest) {
         select: { id: true },
       });
     });
-    if ('error' in result) return NextResponse.json({ error: result.error }, { status: result.status, headers: CHECKOUT_HEADERS });
+    if ('error' in result) return NextResponse.json({ error: result.error, code: result.code }, { status: result.status, headers: CHECKOUT_HEADERS });
     return NextResponse.json({ id: result.id }, { headers: CHECKOUT_HEADERS });
   } catch {
     return NextResponse.json({ error: '创建订单失败，请稍后重试。' }, { status: 503, headers: CHECKOUT_HEADERS });

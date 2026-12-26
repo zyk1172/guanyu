@@ -159,8 +159,12 @@ async function main() {
     assert.equal((await send(reusedReceipt)).status, 422);
     assert.equal(await prisma.pointTransaction.count({ where: { orderId: pro.id } }), 0);
 
-    // The local cancel action does not reverse a payment on an already-open Creem page.
-    assert.equal((await pro.update({ action: 'cancel' })).status, 200);
+    // Payment received after the local deadline is still fulfilled once.
+    await prisma.purchaseOrder.update({
+      where: { id: pro.id }, data: { createdAt: new Date(Date.now() - 10 * 60_000) },
+    });
+    assert.equal((await (await pro.read()).json()).order.status, 'EXPIRED');
+    assert.equal((await pro.open()).status, 409);
     const before = Date.now();
     const proDeliveries = await Promise.all([send(proPaid), send(proPaid)]);
     assert.ok(proDeliveries.every(response => response.status === 200));

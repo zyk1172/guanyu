@@ -1,5 +1,6 @@
 'use client';
 
+import { offerCreditRecharge } from './CreditRechargeGuide';
 import Image from 'next/image';
 import { Flag, LockKeyhole, MessageCircle, Reply, ShieldCheck, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
@@ -141,6 +142,7 @@ export default function DiscussionBoard({ auditId }: { auditId: string }) {
         body: JSON.stringify({ content, replyToMessageId: target?.id, languageCode: language, idempotencyKey: attempt.key }),
       });
       const data = await response.json().catch(() => ({}));
+      if (response.status === 402) offerCreditRecharge();
       if (!response.ok || !data.message?.id) throw new Error(data.error || t('discussion.postFailed'));
       const message: DiscussionMessage = data.message;
       setNewMessageId(message.id);

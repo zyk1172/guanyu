@@ -1,3 +1,4 @@
+import { expireUnpaidOrders } from './expire-orders';
 import { HOME_NEWS_RETENTION_MS } from './home-news-types';
 import { recoverExpiredServiceOperations } from '@/lib/service-operation';
 import { prisma } from '@/lib/prisma';
@@ -235,6 +236,7 @@ export async function cleanupExpiredAuditJobInputs() {
 }
 
 export async function runPrivacyCleanup() {
+  const expiredUnpaidOrders = (await expireUnpaidOrders()).count;
   await prisma.newsHeadlineHistory.deleteMany({ where: { postedAt: { lt: new Date(Date.now() - HOME_NEWS_RETENTION_MS) } } });
   const newsSearchCaches = await prisma.newsSearchCache.deleteMany({ where: { expiresAt: { lt: new Date() } } });
   const traffic = await prisma.pageView.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 90 * 86400_000) } } });
@@ -273,5 +275,5 @@ export async function runPrivacyCleanup() {
     },
     data: { resultJson: null },
   });
-  return { emails, jobs, verificationCodes, extensionLinkCodes, serviceOperations, expiredServiceOperations, traffic, passkeyChallenges, newsSearchCaches };
+  return { expiredUnpaidOrders, emails, jobs, verificationCodes, extensionLinkCodes, serviceOperations, expiredServiceOperations, traffic, passkeyChallenges, newsSearchCaches };
 }

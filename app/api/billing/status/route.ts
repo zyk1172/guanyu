@@ -1,3 +1,4 @@
+import { expireUnpaidOrders } from '@/lib/expire-orders';
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { activatePendingPro, centsToDisplayPoints, effectiveCreditCents, getOrCreateAppSetting, hasActivePro } from '@/lib/billing';
@@ -10,6 +11,7 @@ export async function GET(request: Request) {
   await ensureRuntimeSchema();
   const user = await getCurrentUser(request);
   if (!user) return NextResponse.json({ error: '请登录后查看点数与套餐。' }, { status: 401 });
+  await expireUnpaidOrders({ userId: user.id });
   const [initialAccount, appSetting, orders, transactions, settings] = await Promise.all([
     prisma.user.findUnique({ where: { id: user.id }, select: { creditBalance: true, creditBalanceCents: true, creditBalanceAmount: true, planType: true, signupBonusGrantedAt: true, proAccessActivatedAt: true, proAccessExpiresAt: true, pendingProAccessDays: true, pendingProAccessExpiresAt: true } }),
     getOrCreateAppSetting(),
