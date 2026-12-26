@@ -10,12 +10,10 @@ import DeepseekSearchSettings from '@/components/DeepseekSearchSettings';
 import Header from '@/components/Header';
 import { useUiLanguage } from '@/components/LanguageProvider';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
-import OrderHistory from '@/components/OrderHistory';
 import { PlatformModelSelector } from '@/components/PlatformModelSelector';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
 import { formatOrderStatus, formatPlanType } from '@/lib/account-display';
 import { getPaymentMethodLabel } from '@/lib/payment-core.mjs';
-import type { CheckoutPaymentMethod } from '@/lib/product-catalog';
 import {
   THINKING_DEPTH_OPTIONS,
   normalizeReportLanguage,
@@ -41,11 +39,7 @@ function formatOrderAmount(amountCents: number, currency?: string | null) {
   return currency === 'USD' ? `$${amount} USD` : `¥${amount} CNY`;
 }
 
-function formatCredits(value: unknown) {
-  const amount = Number(value);
-  if (!Number.isFinite(amount)) return '-';
-  return Number.isInteger(amount) ? String(amount) : amount.toFixed(1).replace(/\.0$/, '');
-}
+
 
 type OrderProgressStage = 'idle' | 'submitting' | 'syncing' | 'success' | 'error';
 
@@ -159,11 +153,6 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
   const [accountCreatedAt, setAccountCreatedAt] = useState<string | null>(null);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [settingsMessage, setSettingsSettingsMessage] = useState<string | null>(null);
-  const [billing, setBilling] = useState<any>(null);
-  const [billingMessage, setBillingMessage] = useState<string | null>(null);
-  const [isCreatingOrder, setIsCreatingOrder] = useState(false);
-  const orderRequestLock = useRef(false);
-  const orderRequest = useRef<{ selection: string; id: string } | null>(null);
   const [emailVerified, setEmailVerified] = useState(Boolean(account.emailVerified));
   const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
   const [privacyMessage, setPrivacyMessage] = useState<string | null>(null);
@@ -195,23 +184,6 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
   const [rssConfigSource, setRssConfigSource] = useState<'admin' | 'personal'>('admin');
   const [rssCustomName, setRssCustomName] = useState('');
   const [rssCustomUrl, setRssCustomUrl] = useState('');
-  const [selectedPackageType, setSelectedPackageType] = useState<'STARTER' | 'PRO'>('STARTER');
-  const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>('alipay_qr');
-  const packageList = paymentMethod === 'creem' ? billing?.packages?.creem : billing?.packages?.alipay;
-  const pointsPackage = packageList?.find((item: any) => item.productId === 'STARTER');
-  const advancedPackage = packageList?.find((item: any) => item.productId === 'PRO');
-  const selectedPaymentPackage = selectedPackageType === 'PRO' ? advancedPackage : pointsPackage;
-  // 1. 登录路由守卫
-
-  const fetchBilling = useCallback(async () => {
-    try {
-      const res = await fetch('/api/billing/status');
-      if (res.ok) setBilling(await res.json());
-    } catch (err) {
-      console.error('获取额度信息失败:', err);
-    }
-  }, []);
-
   const fetchAdminBilling = useCallback(async () => {
     try {
       const res = await fetch('/api/billing/admin');
@@ -255,9 +227,8 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
           }
         });
 
-      fetchBilling();
     }
-  }, [view, account.id, fetchBilling]);
+  }, [view, account.id]);
 
   useEffect(() => {
     if (isSuperAdmin && activeTab === 'system') {
@@ -366,36 +337,6 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
     }));
   };
 
-  const handleCreateOrder = async () => {
-    if (orderRequestLock.current || !selectedPaymentPackage?.available) return;
-    setBillingMessage(null);
-    orderRequestLock.current = true;
-    setIsCreatingOrder(true);
-    const selection = `${selectedPackageType}:${paymentMethod}`;
-    try {
-      if (orderRequest.current?.selection !== selection) {
-        orderRequest.current = { selection, id: crypto.randomUUID() };
-      }
-      const response = await fetch('/api/billing/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ productId: selectedPackageType, paymentMethod, clientRequestId: orderRequest.current.id }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        setBillingMessage(data.error || t('order.createFailed'));
-        return;
-      }
-      orderRequest.current = null;
-      router.push(`/checkout/${encodeURIComponent(data.id)}`);
-    } catch {
-      setBillingMessage(t('order.createFailed'));
-    } finally {
-      orderRequestLock.current = false;
-      setIsCreatingOrder(false);
-    }
-  };
-
   const handleSubmitFeedback = async (event: React.FormEvent) => {
     event.preventDefault();
     setFeedbackStatus(null);
@@ -495,7 +436,7 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
       }
       setAdminOrderProgressStage('syncing');
       setAdminOrderMessage('权益已写入，正在刷新订单与用户余额…');
-      await Promise.all([fetchAdminBilling(), fetchBilling()]);
+      await fetchAdminBilling();
       setAdminOrderProgressStage('success');
       setAdminOrderMessage('订单确认完成。点数与 Pro 权益已到账，通知邮件正在后台发送。');
     } catch {
@@ -528,7 +469,7 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
       }
       setAdminOrderProgressStage('syncing');
       setAdminOrderMessage('订单已取消，正在刷新待确认列表…');
-      await Promise.all([fetchAdminBilling(), fetchBilling()]);
+      await fetchAdminBilling();
       setAdminOrderProgressStage('success');
       setAdminOrderMessage('订单已取消，用户通知邮件正在后台发送。');
     } catch {
@@ -570,7 +511,6 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
         return false;
       }
       await fetchAdminBilling();
-      await fetchBilling();
       setAdminUserMessage('操作已完成。');
       return true;
     } catch {
@@ -673,7 +613,7 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
       setRestorePassphrase('');
       setRestoreConfirmation('');
       setBackupMessage(data.message || t('backup.restored'));
-      await Promise.all([fetchAdminBilling(), fetchBilling()]);
+      await fetchAdminBilling();
     } catch (error: any) {
       setBackupMessage(error?.message || t('backup.restoreFailed'));
     } finally {
@@ -784,7 +724,7 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
               )}
             </Panel>
           )}
-          {activeTab === 'info' && <Panel as="div" className="col-span-full"><AccountProfile onEmailVerified={() => { setEmailVerified(true); void fetchBilling(); }} /></Panel>}
+          {activeTab === 'info' && <Panel as="div" className="col-span-full"><AccountProfile onEmailVerified={() => setEmailVerified(true)} /></Panel>}
           <Panel as="div" className="system flex min-w-0 flex-col gap-4 space-y-4">
             {activeTab === 'info' && (
               <>
@@ -1005,84 +945,6 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
             )}
           </Panel>
           <div className="space-y-4">
-            {activeTab === 'info' && (
-            <Panel as="div" className="space-y-4">
-              <h2 className="ui-panel-title">{t('account.billing')}</h2>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-                <div className="min-w-0">
-                  <dt className="text-[var(--color-text-muted)]">{t('account.plan')}</dt>
-                  <dd>{billing?.pro?.active ? (language.startsWith('zh') ? 'Pro 专业权益' : 'Pro') : t('billing.platformModel')}</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="text-[var(--color-text-muted)]">{t('account.credits')}</dt>
-                  <dd className="font-semibold tabular-nums">{formatCredits(billing?.creditBalance)}</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="text-[var(--color-text-muted)]">{t('billing.modelSource')}</dt>
-                  <dd>{billing?.modelSource === 'custom' ? t('billing.customApis') : t('billing.platformModel')}</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="text-[var(--color-text-muted)]">{billing?.pro?.active ? t('billing.proActive') : t('billing.proInactive')}</dt>
-                  <dd>{billing?.pro?.active && billing?.pro?.expiresAt
-                    ? `${t('billing.proExpiresAt')} ${new Date(billing.pro.expiresAt).toLocaleDateString(language)}`
-                    : t('billing.proStartsImmediately')}</dd>
-                </div>
-              </dl>
-              <div className="rounded-lg border border-dashed border-[var(--color-border)] p-3 text-xs">
-                <div className="font-bold text-[var(--color-text)]">{t('account.buyCredits')}</div>
-                <p className="mt-1 leading-relaxed text-[var(--color-text-muted)]">
-                  {t('billing.buyDescription')}
-                </p>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <Button variant="choice" aria-pressed={selectedPackageType === 'STARTER'}
-                    type="button"
-                    onClick={() => setSelectedPackageType('STARTER')}
-                 >
-                    <div className="font-bold">{t('billing.starter')}</div>
-                    <div className="mt-0.5 text-xxs opacity-75">{t('billing.starterDesc')}</div>
-                  </Button>
-	                  <Button variant="choice" aria-pressed={selectedPackageType === 'PRO'}
-	                    type="button"
-	                    onClick={() => setSelectedPackageType('PRO')}
-	                 >
-                    <div className="font-bold">{t('billing.pro')}</div>
-                    <div className="mt-0.5 text-xxs opacity-75">{t('billing.proDesc')}</div>
-                  </Button>
-                </div>
-                <div className="mt-3">
-                  <div className="text-xxs font-bold text-[var(--color-text-muted)]">{t('account.paymentMethod')}</div>
-                  <div className="mt-2 grid grid-cols-2 gap-2">
-                    <Button variant="choice" aria-pressed={paymentMethod === 'alipay_qr'}
-                      type="button"
-                      onClick={() => setPaymentMethod('alipay_qr')}
-                   >
-                      {t('account.alipay')}
-                    </Button>
-                    <Button variant="choice" aria-pressed={paymentMethod === 'creem'}
-                      type="button"
-                      onClick={() => setPaymentMethod('creem')}
-                   >
-                      {t('account.creem')}
-                    </Button>
-                  </div>
-                </div>
-                <div className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-xxs font-bold text-[var(--color-text-muted)]">{paymentMethod === 'creem' ? t('account.priceBeforeTax') : t('account.paymentAmount')}</span>
-                    <span className="text-sm font-bold text-[var(--color-primary)]">{selectedPaymentPackage ? `${selectedPaymentPackage.currency === 'USD' ? '$' : '¥'}${(selectedPaymentPackage.amountCents / 100).toFixed(2)}` : '-'}</span>
-                  </div>
-                  <p className="mt-1 text-xxs leading-relaxed text-[var(--color-text-muted)]">{language.startsWith('zh') ? '请在收银台复核应付金额与所选付款方式。' : 'Review the amount and payment method in checkout.'}</p>
-                </div>
-                <div className="mt-3 rounded-lg bg-[var(--color-surface-muted)] px-2.5 py-2 text-xxs font-semibold text-[var(--color-text)]">{t('billing.oneTime')}</div>
-                <Button variant="primary" onClick={handleCreateOrder} busy={isCreatingOrder} disabled={!selectedPaymentPackage?.available} className="mt-3 w-full">
-                  {isCreatingOrder ? t('order.creatingButton') : language.startsWith('zh') ? '前往安全收银台' : 'Go to secure checkout'}
-                </Button>
-                {selectedPaymentPackage && !selectedPaymentPackage.available && <p role="status" className="mt-2 text-sm text-[var(--color-text-muted)]">{language.startsWith('zh') ? '此付款方式暂不可用，请选择其他方式。' : 'This payment method is unavailable. Choose another method.'}</p>}
-                {billingMessage && <p role="alert" className="mt-2 text-sm text-[var(--color-danger)]">{billingMessage}</p>}
-              </div>
-            </Panel>
-            )}
-
             {activeTab === 'system' && isSuperAdmin && adminBilling && (
               <Panel as="div" className="space-y-3">
                 <div className="flex items-center gap-2">
@@ -1155,7 +1017,6 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
             )}
           </div>
           {activeTab === 'info' && <>
-            <OrderHistory refreshKey={billing?.recentOrders?.[0]?.id || ''} />
             <Panel className="col-span-full">
               <form onSubmit={handleSubmitFeedback}>
                 <h2 className="ui-panel-title">{t('account.feedbackTitle')}</h2>

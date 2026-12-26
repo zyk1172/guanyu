@@ -1,5 +1,6 @@
 'use client';
 
+import { offerCreditRecharge } from './CreditRechargeGuide';
 import { useUiLanguage } from '@/components/LanguageProvider';
 import { Button } from '@/components/ui/controls';
 import { useActiveModel } from '@/components/useActiveModel';
@@ -23,6 +24,7 @@ export default function ReanalyzeControl({ auditId }: { auditId: string }) {
         body: JSON.stringify({}),
       });
       const data = await response.json().catch(() => ({}));
+      if (response.status === 402) offerCreditRecharge();
       if (!response.ok || !data.jobId) throw new Error(data.error || t('reanalyze.failed', '无法创建重新分析任务。'));
       window.sessionStorage.setItem(ACTIVE_ANALYSIS_JOB_STORAGE_KEY, String(data.jobId));
       window.location.assign('/');

@@ -43,8 +43,8 @@ try {
   const post = async (req: NextRequest) => { const response = await POST(req, ctx); assert.ok(response); return response; };
   const get = async (req: NextRequest) => { const response = await GET(req, ctx); assert.ok(response); return response; };
   const formats = ['PDF', 'WORD', 'MARKDOWN'] as const;
-  const versions = { PDF: '13', WORD: '9', MARKDOWN: '8' };
-  const oldVersions = { PDF: '12', WORD: '8', MARKDOWN: '7' };
+  const versions = { PDF: '14', WORD: '10', MARKDOWN: '8' };
+  const oldVersions = { PDF: '13', WORD: '9', MARKDOWN: '7' };
 
   const concurrent = await Promise.all([
     post(request('WORD')),
@@ -123,6 +123,10 @@ try {
       assert.match(xml, /w:anchor="section_1"/);
       assert.match(xml, /w:name="section_1"/);
       assert.match(xml, /w:val="Subtitle"/);
+      const cover = xml.split('<w:sectPr')[0];
+      assert.doesNotMatch(cover, /w:keepLines|w:numPr/);
+      assert.match(cover, /<w:tbl>[\s\S]*原文来源[\s\S]*发表日期/);
+      assert.match(xml, /w:firstLine="480"/);
       assert.match(xml, /w:val="Heading1"/);
       assert.match(xml, /w:val="Heading2"/);
     }

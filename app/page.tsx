@@ -1,5 +1,6 @@
 'use client';
 
+import { offerCreditRecharge } from '../components/CreditRechargeGuide';
 import type { AnalysisQuote } from '@/lib/analysis-quote';
 import HomeReportLists from '@/components/HomeReportLists';
 import SiteFooter from '@/components/SiteFooter';
@@ -173,6 +174,7 @@ export default function Home() {
 
       const resData = await response.json();
 
+      if (response.status === 402) offerCreditRecharge();
       if (!response.ok) {
         if (response.status < 500) pendingSubmission.current = null;
         if (resData.code === 'ANALYSIS_QUOTE_CHANGED') {

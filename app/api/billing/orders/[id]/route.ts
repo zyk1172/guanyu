@@ -1,3 +1,5 @@
+import { expireUnpaidOrders } from '@/lib/expire-orders';
+import { CHECKOUT_EXPIRED } from '@/lib/order-expiration';
 import { after, NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
@@ -19,7 +21,9 @@ export async function GET(request: NextRequest, { params }: Context) {
   const user = await getCurrentUser(request);
   if (!user) return NextResponse.json({ error: '请先登录。' }, { status: 401, headers: CHECKOUT_HEADERS });
   const { id } = await params;
-  const storedOrder = id.length <= 100 && await prisma.purchaseOrder.findFirst({
+  if (id.length > 100) return NextResponse.json({ error: '订单不存在。' }, { status: 404, headers: CHECKOUT_HEADERS });
+  await expireUnpaidOrders({ id, userId: user.id });
+  const storedOrder = await prisma.purchaseOrder.findFirst({
     where: { id, userId: user.id }, select: { ...checkoutOrderSelect, productId: true, creemCheckoutMode: true },
   });
   if (!storedOrder) return NextResponse.json({ error: '订单不存在。' }, { status: 404, headers: CHECKOUT_HEADERS });
@@ -58,10 +62,11 @@ export async function PATCH(request: NextRequest, { params }: Context) {
     const result = await prisma.$transaction(async (tx) => {
       // Use the same lock as administrator fulfillment and rejection.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`guanyu-order:${id}`}))`;
+      await expireUnpaidOrders({ id, userId: user.id }, tx);
       const order = await tx.purchaseOrder.findFirst({ where: { id, userId: user.id } });
       if (!order) return { status: 404, error: '订单不存在。' };
       if (action.action === 'cancel') {
-        if (order.status === 'CANCELLED') return { status: 200, orderStatus: order.status };
+        if (['CANCELLED', CHECKOUT_EXPIRED].includes(order.status)) return { status: 200, orderStatus: order.status };
         if (![CHECKOUT_PENDING, 'PENDING', 'pending'].includes(order.status)) return { status: 409, error: '订单已进入处理流程，已付款请联系管理员核对。' };
         await tx.purchaseOrder.update({ where: { id }, data: { status: 'CANCELLED' } });
         return { status: 200, orderStatus: 'CANCELLED' };
@@ -72,7 +77,9 @@ export async function PATCH(request: NextRequest, { params }: Context) {
       if (order.status === 'PAYMENT_SUBMITTED' && order.providerTransactionId === reference) {
         return { status: 200, orderStatus: order.status };
       }
-      if (order.status !== CHECKOUT_PENDING) return { status: 409, error: '订单状态已经变化，请刷新收银台。' };
+      // A manual transfer can finish just before expiration. Accept its
+      // reference for human review while the payment entry stays closed.
+      if (![CHECKOUT_PENDING, CHECKOUT_EXPIRED].includes(order.status)) return { status: 409, error: '订单状态已经变化，请刷新收银台。' };
       const submitted = await tx.purchaseOrder.update({
         where: { id },
         data: { status: 'PAYMENT_SUBMITTED', paymentNote: reference, providerTransactionId: reference },

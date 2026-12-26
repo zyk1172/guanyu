@@ -1,3 +1,4 @@
+import { expireUnpaidOrders } from '@/lib/expire-orders';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getCurrentUser } from '@/lib/auth';
@@ -9,6 +10,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const user = await getCurrentUser(request);
   if (!user) return new Response(null, { status: 401, headers: CHECKOUT_HEADERS });
   const { id } = await params;
+  if (id.length <= 100) await expireUnpaidOrders({ id, userId: user.id });
   const order = id.length <= 100 && await prisma.purchaseOrder.findFirst({
     where: { id, userId: user.id }, select: { ...checkoutOrderSelect, productId: true },
   });

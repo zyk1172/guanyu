@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import subsetFont from 'subset-font';
-import { coverSize, titleLines } from './report-title-page';
+import { coverSize, firstLineIndent, titleLines } from './report-title-page';
 import {
   AlignmentType, Bookmark, BorderStyle, Document, ExternalHyperlink, Footer, Header, TableOfContents, HeadingLevel, ImageRun, InternalHyperlink,
   PageNumber, Packer, Paragraph, ShadingType, Table, TableCell, TableLayoutType, TableRow,
@@ -79,7 +79,9 @@ export async function renderWordExport(report: ReportExport, photo?: Buffer) {
   });
   const paragraphs = (value: string, options: { muted?: boolean; raw?: boolean; quote?: boolean; story?: boolean } = {}) => value.split(/\n\s*\n/).filter(Boolean).map(block => new Paragraph({
     spacing: { after: options.story ? 190 : options.muted ? 100 : 145, line: options.story ? 370 : 355 },
-    indent: options.quote ? { left: 280 } : undefined,
+    indent: options.quote ? { left: 280 } : !options.muted
+      ? { firstLine: firstLineIndent(options.story ? 12 : 11, report.language) * 20 }
+      : undefined,
     children: block.split('\n').flatMap((line, i) => {
       const runs = options.raw ? [{ text: line, bold: false }] : getReportEmphasisRuns(line, report.emphasisPhrases);
       return runs.map((part, j) => run(part.text, { bold: part.bold, color: options.muted ? MUTED : INK, size: options.story ? 24 : options.muted ? 19 : 22, break: i && j === 0 ? 1 : undefined }));
@@ -174,6 +176,31 @@ export async function renderWordExport(report: ReportExport, photo?: Buffer) {
   const longTitle = coverSize(report.title) < 23;
   const showArticle = report.reading.entries.length || photo;
   const chapters = showArticle ? [{ id: 'article', title: report.reading.title }, ...outline] : outline;
+  const labelWidth = report.language.startsWith('zh') ? 1680 : 2480;
+  const fieldWidth = 3640;
+  const metadataRows = [
+    [report.sourceLabel, report.source],
+    [report.dateLabel, report.publicationDate],
+  ].map(([label, value]) => new TableRow({
+    cantSplit: true,
+    children: [
+      new TableCell({
+        verticalAlign: VerticalAlign.TOP,
+        width: { size: labelWidth, type: WidthType.DXA },
+        margins: { left: 0, right: 160 },
+        children: [new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 140 },
+          children: [run(label, { size: 23 })] })],
+      }),
+      new TableCell({
+        verticalAlign: VerticalAlign.TOP,
+        width: { size: fieldWidth, type: WidthType.DXA },
+        margins: { left: 160, right: 0 },
+        children: [new Paragraph({ spacing: { after: 140 },
+          children: [run(value, { size: 23 })] })],
+      }),
+    ],
+  }));
+  const noBorder = { style: BorderStyle.NONE };
   const doc = new Document({
     title: report.title,
     fonts,
@@ -190,17 +217,26 @@ export async function renderWordExport(report: ReportExport, photo?: Buffer) {
       children: [
         new Paragraph({ style: 'Subtitle', alignment: AlignmentType.CENTER, spacing: { before: 1400, after: longTitle ? 1280 : 2980 },
           children: [run(report.subtitle, { size: 26, color: MUTED })] }),
-        new Paragraph({ style: 'Title', alignment: AlignmentType.CENTER, keepLines: true,
+        new Paragraph({ style: 'Title', alignment: AlignmentType.CENTER,
           spacing: { line: 320, after: longTitle ? 1150 : 2140 },
           children: titleLines(report.title).map((text, index) => new TextRun({
             text, font: coverFont, size: coverSize(report.title) * 2, color: INK, bold: true, break: index || undefined,
           })),
         }),
-        new Paragraph({ alignment: AlignmentType.CENTER, indent: { left: 2500, right: 2500 },
-          border: { top: { style: BorderStyle.SINGLE, size: 5, space: 18, color: MUTED } },
-          spacing: { after: 200 }, children: [run(report.sourceLabel + '    ' + report.source, { size: 23 })] }),
-        new Paragraph({ alignment: AlignmentType.CENTER,
-          children: [run(report.dateLabel + '    ' + report.publicationDate, { size: 23 })] }),
+        new Paragraph({
+          indent: { left: 2500, right: 2500 },
+          border: { bottom: { style: BorderStyle.SINGLE, size: 5, space: 2, color: MUTED } },
+          spacing: { after: 350, line: 20 },
+          children: [],
+        }),
+        new Table({
+          alignment: AlignmentType.CENTER,
+          width: { size: labelWidth + fieldWidth, type: WidthType.DXA },
+          columnWidths: [labelWidth, fieldWidth],
+          layout: TableLayoutType.FIXED,
+          borders: { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder, insideHorizontal: noBorder, insideVertical: noBorder },
+          rows: metadataRows,
+        }),
         new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: longTitle ? 1600 : 3440 },
           children: [run('Guanyu 观隅', { size: 26, bold: true })] }),
       ],

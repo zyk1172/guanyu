@@ -13,3 +13,7 @@ export function coverSize(title: string) {
   const units = Array.from(title).reduce((width, ch) => width + (ch.charCodeAt(0) < 128 ? 0.57 : 1), 0);
   return Math.max(12, Math.min(30, Math.floor(Math.sqrt(7200 / Math.max(1, units)))));
 }
+
+export function firstLineIndent(fontSize: number, language: string) {
+  return /^(zh|ja|ko)(-|$)/.test(language) ? fontSize * 2 : 18;
+}

@@ -14,6 +14,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnalysisMode, ReportLanguage, normalizeReportLanguage } from '../lib/types';
 import { useUiLanguage } from './LanguageProvider';
 import NewsSearch from './NewsSearch';
+import { offerCreditRecharge } from './CreditRechargeGuide';
 import TaskBudget from './TaskBudget';
 
 interface AnalysisFormProps {
@@ -85,6 +86,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
   const [parseFailure, setParseFailure] = useState<ParseFailure | null>(null);
   const [parseTrigger, setParseTrigger] = useState<HTMLElement | null>(null);
   const [canAnalyze, setCanAnalyze] = useState(false);
+  const [shortage, setShortage] = useState(false);
   const [analysisQuote, setAnalysisQuote] = useState<AnalysisQuote | null>(null);
   const parseController = useRef<AbortController | null>(null);
   const parseNumber = useRef(0);
@@ -192,6 +194,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
   useEffect(() => () => { parseController.current?.abort(); }, []);
 
   const handleNewsSelect = async (article: NewsArticle, confirmedQuote?: AnalysisQuote) => {
+    if (status === 'authenticated' && shortage) { offerCreditRecharge(); return; }
     if (isLoading || parseController.current) return;
     const needsConfirmation = article.provider !== 'rss' || !confirmedQuote;
     if (needsConfirmation && status === 'authenticated') setManualOpen(true);
@@ -219,6 +222,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
     e.preventDefault();
     if (!content.trim() || content.trim().length < 50) return;
     if (status !== 'authenticated') { signInWithDraft(); return; }
+    if (shortage) { offerCreditRecharge(); return; }
     if (!analysisQuote || !canAnalyze) return;
     try { window.sessionStorage.removeItem(ANALYSIS_DRAFT_KEY); } catch {}
     onSubmit({ title, source, content, focus, mode, reportLanguage, quote: analysisQuote, ...(parsedSourceUrl ? { sourceUrl: parsedSourceUrl } : {}) });
@@ -241,7 +245,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
 
   return (
     <>
-    <NewsSearch onSelect={handleNewsSelect} busy={isLoading||isParsing} canAnalyze={canAnalyze} analysisQuote={analysisQuote} onOpenManual={()=>{setManualOpen(true);requestAnimationFrame(()=>{contentRef.current?.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});contentRef.current?.focus({preventScroll:true})})}}/>
+    <NewsSearch onSelect={handleNewsSelect} busy={isLoading||isParsing} canAnalyze={canAnalyze || shortage} analysisQuote={analysisQuote} onOpenManual={()=>{setManualOpen(true);requestAnimationFrame(()=>{contentRef.current?.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});contentRef.current?.focus({preventScroll:true})})}}/>
     <details id="analysis" className="news-analysis-disclosure scroll-mt-24" open={manualOpen} onToggle={event=>setManualOpen(event.currentTarget.open)}><summary>{language.startsWith('zh')?'分析一篇报道':'Analyze an article'}<ChevronDown size={18} strokeWidth={1.75} aria-hidden="true"/></summary>
     <div className="news-analysis-panel">
       {draftNotice && <p role="status" className="mb-4 rounded-lg bg-[var(--color-primary-soft)] p-3 text-sm">{c[draftNotice]}</p>}
@@ -269,8 +273,8 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
             <div><label htmlFor="focus" className="ui-label ui-field-label">{t('form.focusLabel')}</label><Input id="focus" value={focus} onChange={(e) => setFocus(e.target.value)} maxLength={2000} placeholder={t('form.focusPlaceholder')} /></div>
           </div>
         </details>
-        <TaskBudget compact refresh={quoteRefresh} onAvailabilityChange={setCanAnalyze} onAnalysisQuoteChange={setAnalysisQuote} />
-        <Button variant="primary" type="submit" disabled={isLoading || isParsing || status === 'loading' || !isFormValid || (status === 'authenticated' && (!canAnalyze || !analysisQuote))} className="w-full">{isLoading ? t('form.analyzing') : status === 'authenticated' ? t('form.start') : c.continue}</Button>
+        <TaskBudget compact refresh={quoteRefresh} onAvailabilityChange={setCanAnalyze} onShortageChange={setShortage} onAnalysisQuoteChange={setAnalysisQuote} />
+        <Button variant="primary" type="submit" disabled={isLoading || isParsing || status === 'loading' || !isFormValid || (status === 'authenticated' && (!canAnalyze || !analysisQuote) && !shortage)} className="w-full">{isLoading ? t('form.analyzing') : status === 'authenticated' ? t('form.start') : c.continue}</Button>
       </form>
 
     </div>

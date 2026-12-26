@@ -146,6 +146,24 @@ async function main() {
     const legacyBody = await legacyCheckout.json();
     assert.equal(legacyBody.order.paymentMethod, 'paypal_qr');
     assert.equal(legacyBody.channel, null);
+    // Move the checkout through its deadline without waiting ten minutes.
+    const staleAt = new Date(Date.now() - 10 * 60_000);
+    await prisma.purchaseOrder.update({ where: { id }, data: { status: 'CHECKOUT_PENDING', createdAt: staleAt } });
+    await prisma.purchaseOrder.update({ where: { id: paid.id }, data: { createdAt: staleAt } });
+    const expired = await (await readOrder(request(endpoint), context)).json();
+    assert.equal(expired.order.status, 'EXPIRED');
+    assert.equal(expired.channel, null);
+    assert.equal((await readQr(request(endpoint + '/qr'), context)).status, 404);
+    const afterDeadline = await (await GET(request('/api/billing/orders'))).json();
+    assert.ok(afterDeadline.orders.some((item: { id: string; status: string }) => item.id === paid.id && item.status === 'PAID'));
+    const repeated = await create();
+    assert.equal(repeated.status, 409);
+    assert.equal((await repeated.json()).code, 'ORDER_EXPIRED');
+    assert.equal((await cancel(legacy.id)).status, 200);
+    const replacement = await create({ ...input, clientRequestId: crypto.randomUUID() });
+    assert.equal(replacement.status, 200);
+    assert.notEqual((await replacement.json()).id, id, 'expired checkout does not prevent a new order');
+
     console.log('Order smoke passed: ownership, safe DTO, cancellation, idempotency, Creem links, historic PayPal, and concurrent fulfillment.');
   } finally {
     if (originalCreemUrl === undefined) delete process.env.CREEM_PRO_CREDITS_URL;

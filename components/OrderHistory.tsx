@@ -3,13 +3,14 @@
 import { useConfirmation } from '@/components/ui/ConfirmationProvider';
 
 import { Button, ButtonLink, Panel } from '@/components/ui/controls';
+import { checkoutDeadline, CHECKOUT_PENDING, CHECKOUT_EXPIRED } from '@/lib/order-expiration';
 import { formatOrderStatus } from '@/lib/account-display';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useUiLanguage } from './LanguageProvider';
 
 type Order = { id: string; packageName: string; amountCents: number; currency: string; points: number; status: string; createdAt: string; paidAt?: string | null; fulfilledAt?: string | null; confirmedAt?: string | null };
 
-export default function OrderHistory({ refreshKey = '' }: { refreshKey?: string }) {
+export default function OrderHistory() {
   const { confirm } = useConfirmation();
   const { language } = useUiLanguage();
   const zh = language.startsWith('zh');
@@ -24,7 +25,15 @@ export default function OrderHistory({ refreshKey = '' }: { refreshKey?: string 
     catch { setError(zh ? '订单暂时无法加载，请重试。' : 'Orders could not be loaded. Please retry.'); }
     finally { setLoading(false); }
   }, [zh]);
-  useEffect(() => { void load(); }, [load, refreshKey]);
+  useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    const deadlines = orders.filter(order => order.status === CHECKOUT_PENDING)
+      .map(order => checkoutDeadline(order.createdAt).getTime());
+    if (!deadlines.length) return;
+    const timer = window.setTimeout(() => void load(), Math.max(250, Math.min(...deadlines) - Date.now() + 250));
+    return () => window.clearTimeout(timer);
+  }, [orders, load]);
   const cancel = async (id: string) => {
     if (!await confirm(zh ? '取消订单申请不会自动退回已转账款项。已付款请联系管理员核对退款。继续取消？' : 'Cancelling the request does not refund transferred funds. Contact the administrator if already paid. Cancel the request?')) return;
     setBusy(id); setError('');
@@ -59,8 +68,8 @@ export default function OrderHistory({ refreshKey = '' }: { refreshKey?: string 
                 {zh ? '到账时间' : 'Fulfilled at'} <time dateTime={order.fulfilledAt || order.confirmedAt!}>{new Date(order.fulfilledAt || order.confirmedAt!).toLocaleString(language)}</time>
               </p>}
             <div className="flex flex-wrap items-start gap-2 empty:hidden md:justify-end [&:not(:empty)]:mt-2">
-              {['CHECKOUT_PENDING', 'PAYMENT_SUBMITTED'].includes(order.status) && <ButtonLink href={`/checkout/${encodeURIComponent(order.id)}`}>
-                {order.status === 'CHECKOUT_PENDING' ? (zh ? '继续付款' : 'Continue checkout') : (zh ? '查看订单' : 'View order')}
+              {[CHECKOUT_PENDING, 'PAYMENT_SUBMITTED', CHECKOUT_EXPIRED].includes(order.status) && <ButtonLink href={`/checkout/${encodeURIComponent(order.id)}`}>
+                {order.status === CHECKOUT_PENDING ? (zh ? '继续付款' : 'Continue checkout') : (zh ? '查看订单' : 'View order')}
               </ButtonLink>}
               {['CHECKOUT_PENDING', 'PENDING', 'pending'].includes(order.status) && <Button disabled={!!busy} onClick={() => void cancel(order.id)}>
                 {busy === order.id ? (zh ? '处理中…' : 'Processing…') : (zh ? '取消订单' : 'Cancel order')}

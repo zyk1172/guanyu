@@ -1,3 +1,4 @@
+import { CHECKOUT_EXPIRED } from './order-expiration';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@/lib/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -294,7 +295,7 @@ export async function fulfillOrder(orderId: string, adminNote = '', creemPayment
     if (!order) throw new Error('订单不存在。');
     if (['FULFILLED', 'confirmed'].includes(order.status)) return { order, repeated: true as const };
     // A hosted session may still complete after the local order was cancelled.
-    const payable = creemPayment ? ['CHECKOUT_PENDING', 'CANCELLED', 'PAID'] : OPEN_ORDER_STATUSES;
+    const payable = creemPayment ? ['CHECKOUT_PENDING', CHECKOUT_EXPIRED, 'CANCELLED', 'PAID'] : OPEN_ORDER_STATUSES;
     if (!payable.includes(order.status)) throw new Error('订单已经处理过。');
     await changeBalance(tx, order.userId, pointsToCents(order.points), { transactionType: 'CREDIT_PURCHASE', description: `确认套餐订单 ${order.id}`, orderId: order.id, idempotencyKey: `order-credit:${order.id}` });
     const purchasedDays = Math.max(0, order.proAccessDays || 0);

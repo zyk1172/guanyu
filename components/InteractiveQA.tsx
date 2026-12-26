@@ -1,5 +1,6 @@
 'use client';
 
+import { offerCreditRecharge } from './CreditRechargeGuide';
 import { Button, Input, Panel } from '@/components/ui/controls';
 import React, { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { useUiLanguage } from './LanguageProvider';
@@ -247,6 +248,7 @@ export default function InteractiveQA({ auditId, activeModel, ref, onBusyChange,
 
       const data = await res.json();
       if (res.status === 202) throw new Error(language.startsWith('zh') ? '这个问题仍在生成回答，请稍后再试。' : 'This answer is still being generated. Please try again shortly.');
+      if (res.status === 402) offerCreditRecharge();
       if (!res.ok) {
         throw new Error(data.error || '大模型未能做出解答，请重试');
       }

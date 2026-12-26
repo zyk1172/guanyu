@@ -7,10 +7,12 @@ import { useUiLanguage } from '@/components/LanguageProvider';
 import { ActionLink, Button, ButtonLink, Input, Panel } from '@/components/ui/controls';
 import { formatOrderStatus } from '@/lib/account-display';
 import type { CheckoutOrder } from '@/lib/checkout';
+import { checkoutCountdown, useCheckoutCountdown } from './CheckoutCountdown';
+import { checkoutDeadline, CHECKOUT_PENDING, CHECKOUT_EXPIRED } from '@/lib/order-expiration';
 import { PRODUCT_CATALOG } from '@/lib/product-catalog';
 
 type Checkout = {
-  order: Omit<CheckoutOrder, 'createdAt' | 'paidAt' | 'fulfilledAt' | 'confirmedAt'> & { productId: string };
+  order: Omit<CheckoutOrder, 'createdAt' | 'paidAt' | 'fulfilledAt' | 'confirmedAt'> & { productId: string; createdAt: string };
   automaticPayment?: boolean;
   channel: { kind: 'hosted'; url: string } | { kind: 'qr' } | null;
 };
@@ -89,10 +91,20 @@ export default function SecureCheckout({ id, returnedFromCreem }: { id: string; 
 
   const order = checkout?.order;
   const channel = checkout?.channel;
-  const awaitingPayment = order?.status === 'CHECKOUT_PENDING';
+  const pending = order?.status === CHECKOUT_PENDING;
+  const deadline = pending && order ? checkoutDeadline(order.createdAt).getTime() : null;
+  const remaining = useCheckoutCountdown(deadline);
+  const expired = order?.status === CHECKOUT_EXPIRED || (pending && remaining === 0);
+  const awaitingPayment = pending && !expired;
+  useEffect(() => {
+    if (!pending || remaining !== 0) return;
+    const controller = new AbortController();
+    void load(controller.signal, true);
+    return () => controller.abort();
+  }, [pending, remaining, load]);
   const creem = order?.paymentMethod === 'creem';
   const automatic = checkout?.automaticPayment === true;
-  const confirming = automatic && returnedFromCreem && awaitingPayment;
+  const confirming = automatic && returnedFromCreem && Boolean(pending || order?.status === CHECKOUT_EXPIRED);
   useEffect(() => {
     if (!confirming) return;
     const controller = new AbortController();
@@ -120,15 +132,24 @@ export default function SecureCheckout({ id, returnedFromCreem }: { id: string; 
         <h1 className="ui-page-title">{text('安全收银台', 'Secure checkout')}</h1>
         {loading && <p role="status">{text('正在读取订单…', 'Loading your order…')}</p>}
         {unauthenticated && <ButtonLink variant="primary" href="/login">{text('登录', 'Sign in')}</ButtonLink>}
-        {unauthenticated && <p>{text('登录后可从账户页的“我的订单”继续付款。', 'After signing in, return through My orders in your account.')}</p>}
+        {unauthenticated && <p>{text('登录后可从「点数充值」查看订单。', 'After signing in, open Credit top-up to see your orders.')}</p>}
         {order && <>
           <dl className="space-y-2">
             <div className="flex flex-wrap justify-between gap-x-3"><dt>{text('套餐', 'Package')}</dt><dd>{packageName} · {order.points} {text('点', 'credits')}{order.proAccessDays > 0 && ` · Pro ${order.proAccessDays} ${text('天', 'days')}`}</dd></div>
             <div className="flex flex-wrap justify-between gap-x-3"><dt>{creem ? text('套餐价格（税前）', 'Package price before tax') : text('应付金额', 'Amount due')}</dt><dd className="font-semibold tabular-nums">{new Intl.NumberFormat(language, { style: 'currency', currency: order.currency, currencyDisplay: 'code' }).format(order.amountCents / 100)}</dd></div>
             <div className="flex flex-wrap justify-between gap-x-3"><dt>{text('付款方式', 'Payment method')}</dt><dd>{provider}</dd></div>
             <div className="flex flex-wrap justify-between gap-x-3"><dt>{text('订单号', 'Order number')}</dt><dd className="break-all tabular-nums">{order.id}</dd></div>
-            <div className="flex flex-wrap justify-between gap-x-3"><dt>{text('订单状态', 'Status')}</dt><dd role="status" className="font-semibold">{formatOrderStatus(order.status, language)}</dd></div>
+            <div className="flex flex-wrap justify-between gap-x-3"><dt>{text('订单状态', 'Status')}</dt><dd role="status" className="font-semibold">{formatOrderStatus(expired ? CHECKOUT_EXPIRED : order.status, language)}</dd></div>
           </dl>
+          {awaitingPayment && remaining !== null && <p className="text-sm tabular-nums">
+            {text('剩余付款时间', 'Time left to pay')} {checkoutCountdown(remaining)}
+          </p>}
+          {expired && <div className="space-y-2">
+            <p role="status">{automatic
+              ? text('付款入口已关闭。若已付款，请等待 Creem 确认后自动到账。', 'Checkout has expired. Any confirmed Creem payment will still be fulfilled.')
+              : text('付款入口已关闭。若已付款，仍可提交交易凭证供核对。', 'Checkout has expired. If you already paid, submit the transaction reference below.')}</p>
+            <ButtonLink href="/recharge" variant="primary">{text('重新下单', 'Start a new order')}</ButtonLink>
+          </div>}
           {confirming && <p role="status" className="text-sm text-[var(--color-text-muted)]">
             {text('正在等待 Creem 确认付款。确认后权益会自动到账，你也可以稍后在「我的订单」查看。', 'Waiting for Creem to confirm your payment. Benefits will be added automatically. You can check My orders later.')}
           </p>}
@@ -154,12 +175,13 @@ export default function SecureCheckout({ id, returnedFromCreem }: { id: string; 
                 <img width={224} height={224} className="h-auto max-w-full" src={`${endpoint}/qr`} alt={text(`${provider}付款码`, `${provider} payment code`)} onError={() => setQrFailed(true)} />}
               {qrFailed && <p role="alert">{text('付款码未能加载，请重试。', 'The payment code could not be loaded. Try again.')}</p>}
               {!channel && <p role="status">{legacyPayPal
-                ? text('PayPal 已停止接受新付款。已付款的订单仍可提交凭证，未付款可返回账户取消订单并选择其他方式。', 'PayPal payments have ended. Already paid? Submit your reference below. Otherwise, return to your account to cancel the order and choose another method.')
+                ? text('PayPal 已停止接受新付款。已付款的订单仍可提交凭证，未付款可返回点数充值取消订单并选择其他方式。', 'PayPal payments have ended. Already paid? Submit your reference below. Otherwise, return to Credit top-up to cancel the order and choose another method.')
                 : automatic
                   ? text('付款入口暂不可用。请稍后刷新订单状态。', 'Payment is temporarily unavailable. Check the order status again later.')
                   : text('此订单的付款入口暂不可用。已付款仍可提交凭证编号。', 'Payment is unavailable for this order. If you already paid, you can submit your payment reference.')}</p>}
             </section>
-            {!automatic && <form onSubmit={submitPayment} className="space-y-3 border-t border-[var(--color-border)] pt-4">
+          </>}
+          {!automatic && ((awaitingPayment && !confirming) || expired) && <form onSubmit={submitPayment} className="space-y-3 border-t border-[var(--color-border)] pt-4">
               <h2 className="ui-panel-title">{text('提交付款凭证', 'Submit payment reference')}</h2>
               <label className="block"><span className="ui-field-label">{creem ? text('Creem 收据编号', 'Creem receipt number') : text('付款平台交易号', 'Provider transaction ID')}</span><Input required minLength={8} maxLength={64} pattern={creem ? '[A-Za-z0-9_\\-]{8,64}' : '[A-Za-z0-9\\-]{8,64}'} autoComplete="off" value={reference} onChange={event => setReference(event.target.value)} /></label>
               <p className="text-sm text-[var(--color-text-muted)]">{creem
@@ -167,12 +189,11 @@ export default function SecureCheckout({ id, returnedFromCreem }: { id: string; 
                 : text('在付款平台的交易详情中查看。管理员核对收款后，点数和权益才会到账。', 'Find this ID in the provider’s transaction details. Credits and benefits are delivered after manual verification.')}</p>
               <Button type="submit" busy={submitting}>{submitting ? text('正在提交…', 'Submitting…') : text('提交核对', 'Submit for review')}</Button>
             </form>}
-          </>}
           {order.status === 'PAYMENT_SUBMITTED' && <p className="text-sm text-[var(--color-text-muted)]">{text('付款凭证已提交。管理员核对收款后可在此查看到账状态。', 'Your reference was submitted. Check here for fulfillment after manual verification.')}</p>}
         </>}
         {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
         <div className="flex flex-wrap gap-2">
-          <ButtonLink href="/account" variant="ghost">{text('返回账户与订单', 'Back to account and orders')}</ButtonLink>
+          <ButtonLink href="/recharge" variant="ghost">{text('返回点数充值与订单', 'Back to credits and orders')}</ButtonLink>
           {!unauthenticated && <Button disabled={loading || submitting} onClick={() => void load()}>{text('刷新订单状态', 'Refresh order status')}</Button>}
         </div>
       </Panel>

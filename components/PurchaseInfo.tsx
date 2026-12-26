@@ -35,7 +35,7 @@ export default function PurchaseInfo({ page, products, supportEmail }: Props) {
         '从观隅账户发起 Creem 付款（包括在 Creem 结账页选择支付宝），付款确认后点数和套餐权益自动到账。Creem 会在结账时显示适用税费。直接扫支付宝个人收款码付款后，请在观隅收银台提交付款流水号，等待人工核对。',
         'When you start checkout from your Guanyu account and pay through Creem, your credits and pack benefits are added automatically once payment is confirmed. This includes using Alipay in Creem checkout, where any applicable taxes are shown. If you pay directly by scanning the personal Alipay QR code, return to Guanyu checkout and submit your transaction reference for manual review.',
       )}</p>
-      <ButtonLink href="/account" variant="primary">{text('前往账户选购', 'Browse packs in your account')}</ButtonLink>
+      <ButtonLink href="/recharge" variant="primary">{text('前往点数充值', 'Go to Credit top-up')}</ButtonLink>
     </>}
     {page === 'terms' && <>
       <section className="space-y-2">
