@@ -1,3 +1,4 @@
+import { archiveNews, browserFeedId } from './home-news-history';
 import { randomUUID } from 'node:crypto';
 import { prisma } from './prisma';
 import { privacyHmacHash } from './privacy-hash';
@@ -22,7 +23,7 @@ export function homeNewsCacheKey(sources: RssSource[], language: string) {
 export function homeNewsPayload(snapshot: Snapshot, sources: RssSource[], language: string, stale = false): HomeNewsPayload {
   // Custom source IDs contain the feed URL. Use opaque IDs in browser snapshots.
   const customIds = new Map(sources.filter(source => source.region === 'custom').map(source => [
-    source.id, privacyHmacHash(source.id),
+    source.id, browserFeedId(source),
   ]));
   const headlines = snapshot.headlines.map(headline => {
     const sourceId = customIds.get(headline.sourceId);
@@ -138,6 +139,7 @@ export async function readHomeSnapshot(key: string) {
 
 export async function loadLocalHomeSnapshot(sources: RssSource[], language: string, previous?: Snapshot) {
   const snapshot = await loadHomeSnapshot(sources, language, { readFeed: fetchFeedXml });
+  await archiveNews(sources, snapshot, previous);
   return keepUnavailableSources(snapshot, previous);
 }
 
@@ -167,7 +169,9 @@ export async function refreshHomeSnapshot(key: string, sources: RssSource[], lan
   const { lease, previous } = claim;
   const where = { id: lease.id, leaseUntil: lease.leaseUntil };
   try {
-    const snapshot = keepUnavailableSources(await load(sources, language), previous);
+    const fresh = await load(sources, language);
+    await archiveNews(sources, fresh, previous);
+    const snapshot = keepUnavailableSources(fresh, previous);
     const updated = await prisma.newsSearchCache.updateMany({
       where,
       data: {

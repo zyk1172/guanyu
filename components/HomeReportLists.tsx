@@ -47,7 +47,6 @@ export default function HomeReportLists() {
       {groups.map(group => <Panel key={group.id} aria-labelledby={`home-${group.id}-reports`} className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h3 id={`home-${group.id}-reports`} className="ui-panel-title">{group.title}</h3>
-          {group.id === 'hot' && <p className="text-sm text-[var(--color-text-muted)]">{zh ? '近 7 天已记录的有效浏览' : 'Eligible views recorded in the past 7 days'}</p>}
         </div>
         {!lists && !failed && <p role="status" className="mt-4 text-sm text-[var(--color-text-muted)]">{zh ? '正在加载报告…' : 'Loading reports…'}</p>}
         {lists && (lists[group.id].length ? <ul className="mt-2 divide-y divide-[var(--color-border)]">

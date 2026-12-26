@@ -29,8 +29,9 @@ test('the report body and all three conclusion categories are readable before in
   }
   const overview = doc.getElementById('report-conclusion-layers')!;
   for (const group of Object.values(report.conclusionLayers)) assert.ok(overview.textContent.includes(group[0]));
-  assert.match(overview.textContent, /其他判断.*1/);
-  assert.doesNotMatch(overview.textContent, /第二项补充判断/);
+  assert.doesNotMatch(overview.textContent, /其他判断/);
+  assert.match(overview.textContent, /第二项补充判断/);
+  assert.equal(overview.querySelector("button"), null);
   assert.equal(doc.querySelectorAll('.report-bars dt').length, 5);
   assert.deepEqual(Array.from(doc.querySelectorAll('.report-grade-plot strong'), node => node.textContent), ['0', '0', '2', '1', '0']);
   assert.match(doc.getElementById('report-stakeholders')!.textContent, /排班/);

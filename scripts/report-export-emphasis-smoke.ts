@@ -1,3 +1,6 @@
+import sharp from 'sharp';
+import { ensureAuditImage } from '../lib/audit-image';
+import { GET as getImage } from '../app/api/audits/[id]/image/route';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
@@ -30,7 +33,7 @@ try {
       ],
     },
   };
-  const audit = await prisma.audit.create({ data: { userId: owner.id, title: '【虚构材料】导出重点格式验证', source: 'Local fictional fixture', publishedAt: '', originalContent: original, newsSummary: demo.report.newsSummary, auditResultJson: JSON.stringify(report), modelName: 'local-static-fixture', reasoningDepth: 'medium', analysisMode: 'deep', reportLanguage: 'zh-CN', reportVersion: 1 } });
+  const audit = await prisma.audit.create({ data: { userId: owner.id, title: '【虚构材料】导出重点格式验证', source: 'Local fictional fixture', publishedAt: '', originalContent: original, newsSummary: demo.report.newsSummary, completionMarkdown: '历史补全内容不可见', auditResultJson: JSON.stringify({ ...report, completionMarkdown: '旧字段补全不可见' }), modelName: 'local-static-fixture', reasoningDepth: 'medium', analysisMode: 'deep', reportLanguage: 'zh-CN', reportVersion: 1 } });
   const base = new URL(process.env.NEXTAUTH_URL || 'http://localhost');
   const token = await encode({ secret: process.env.NEXTAUTH_SECRET!, token: { id: owner.id, sessionVersion: owner.sessionVersion } });
   const otherToken = await encode({ secret: process.env.NEXTAUTH_SECRET!, token: { id: other.id, sessionVersion: other.sessionVersion } });
@@ -40,8 +43,8 @@ try {
   const post = async (req: NextRequest) => { const response = await POST(req, ctx); assert.ok(response); return response; };
   const get = async (req: NextRequest) => { const response = await GET(req, ctx); assert.ok(response); return response; };
   const formats = ['PDF', 'WORD', 'MARKDOWN'] as const;
-  const versions = { PDF: '12', WORD: '8', MARKDOWN: '7' };
-  const oldVersions = { PDF: '11', WORD: '7', MARKDOWN: '6' };
+  const versions = { PDF: '13', WORD: '9', MARKDOWN: '8' };
+  const oldVersions = { PDF: '12', WORD: '8', MARKDOWN: '7' };
 
   const concurrent = await Promise.all([
     post(request('WORD')),
@@ -100,7 +103,9 @@ try {
       assert.match(bytes.toString('latin1'), /NotoSansSC-Bold/);
       assert.ok(bytes.toString('latin1').includes('https://evidence.example/survey.pdf#page=5'));
       const pdf = await PDFDocument.load(bytes);
-      assert.ok(pdf.getPageCount() <= 6, 'the compact report fits without extra footer pages');
+      assert.ok(pdf.getPageCount() >= 3 && pdf.getPageCount() <= 9, 'cover, contents and flowing report');
+      assert.ok(!pdf.getPage(0).node.Annots()?.size());
+      assert.match(bytes.toString('latin1'), /NotoSerifSC/);
       assert.ok(pdf.catalog.has(PDFName.of('Outlines')));
       assert.ok(pdf.getPages().some(page => (page.node.Annots()?.size() || 0) >= 4), 'the contents links to the report chapters');
     }
@@ -108,8 +113,11 @@ try {
       const documentXml = unzipSync(bytes)['word/document.xml'];
       assert.ok(documentXml, 'the Word archive contains its document XML');
       const xml = strFromU8(documentXml);
-      assert.ok(xml.includes('新闻解读') && xml.indexOf('新闻解读') < xml.indexOf('目录'));
-      assert.ok(xml.indexOf('[1]') < xml.indexOf('目录') && xml.indexOf('出处与证据') < xml.indexOf(originalQuote));
+      assert.ok(xml.indexOf(audit.title) < xml.indexOf('目录') && xml.indexOf('目录') < xml.indexOf('新闻解读'));
+      assert.ok(xml.indexOf('[1]') > xml.indexOf('目录') && xml.indexOf('出处与证据') < xml.indexOf(originalQuote));
+      assert.match(xml, /TOC /);
+      assert.doesNotMatch(xml, /补全内容不可见|旧字段补全不可见|图片来源/);
+      assert.doesNotMatch(xml.split('<w:sectPr')[0], /w:drawing/);
       assert.ok(xml.includes('试点问卷不覆盖所有居民。'));
       assert.ok(!xml.includes('仅检索摘要不应显示成原文。'));
       assert.match(xml, /w:anchor="section_1"/);
@@ -121,6 +129,8 @@ try {
     if (format === 'MARKDOWN') {
       assert.ok(bytes.toString().includes('**'));
       const markdown = bytes.toString();
+      assert.ok(markdown.startsWith('# ' + audit.title));
+      assert.doesNotMatch(markdown, /补全内容不可见|旧字段补全不可见|图片来源|!\[/);
       const [story, details] = markdown.split('## 1. 出处与证据');
       assert.match(story, /## 新闻解读/);
       assert.match(story, /\[1\]/);
@@ -149,6 +159,39 @@ try {
     assert.equal((await (await post(request(format))).json()).charged, false, 'subsequent cache hit is free');
   }
   assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: owner.id } })).creditBalanceCents, 0);
+  const publicImage = () => getImage(new NextRequest(new URL('/api/audits/' + audit.id + '/image', base)), ctx);
+  const withSource = { ...audit, auditResultJson: JSON.stringify({ meta: { sourceUrl: 'https://publisher.example/private-article' } }) };
+  let downloads = 0;
+  const photo = await sharp({ create: { width: 320, height: 240, channels: 3, background: '#448899' } }).jpeg().toBuffer();
+  const fetchOnce = async () => { downloads++; return photo; };
+  await Promise.all([ensureAuditImage(withSource, fetchOnce), ensureAuditImage(withSource, fetchOnce)]);
+  assert.equal(downloads, 1, 'competing viewers share one download');
+  assert.deepEqual(Buffer.from(await ensureAuditImage(withSource, fetchOnce) as Uint8Array), photo);
+  assert.equal(downloads, 1);
+  assert.equal((await publicImage()).status, 404);
+  await prisma.audit.update({ where: { id: audit.id }, data: { isPublic: true, isSourcePublic: false } });
+  const publicPhoto = await publicImage();
+  assert.equal(publicPhoto.status, 200);
+  assert.equal(publicPhoto.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(Buffer.from(await publicPhoto.arrayBuffer()), photo);
+  await prisma.audit.update({ where: { id: audit.id }, data: { isPublic: false } });
+  assert.equal((await publicImage()).status, 404, 'unpublishing revokes the same image URL');
+  for (const format of ['WORD', 'PDF']) {
+    const prior = await prisma.exportArtifact.findFirstOrThrow({ where: { reportId: audit.id, exportFormat: format, includeOriginal: false } });
+    const regenerated = await post(request(format));
+    assert.equal(regenerated.status, 200);
+    assert.equal((await regenerated.json()).charged, false);
+    const current = await prisma.exportArtifact.findUniqueOrThrow({ where: { id: prior.id } });
+    assert.notEqual(current.snapshotHash, prior.snapshotHash, 'newly saved photo invalidates the paid snapshot');
+    const bytes = Buffer.from(current.content!, 'base64');
+    if (format === 'WORD') {
+      const files = unzipSync(bytes);
+      assert.match(strFromU8(files['word/document.xml']), /图片来源/);
+      assert.ok(Object.keys(files).some(name => name.endsWith('.jpg')));
+    } else {
+      assert.ok(bytes.includes(photo), 'the article JPEG is embedded');
+    }
+  }
   assert.deepEqual(await prisma.pointTransaction.findMany({ where: { userId: owner.id }, orderBy: { id: 'asc' } }), ledger);
   await prisma.reportFollowup.create({ data: { id: crypto.randomUUID(), reportId: audit.id, reportVersion: 1, userId: owner.id, question: '追加的第二次追问', answer: '更新后无需再付费' } });
   const newer = await post(request('MARKDOWN'));

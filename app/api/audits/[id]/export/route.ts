@@ -11,9 +11,9 @@ import { withHistoricalAuditModelName } from '@/lib/audit-model-display';
 import { sameOriginResponse } from '@/lib/request-security';
 
 const FORMATS = {
-  PDF: { extension: 'pdf', mime: 'application/pdf', version: '12', cost: CREDIT_COSTS.PDF_EXPORT },
-  WORD: { extension: 'docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', version: '8', cost: CREDIT_COSTS.WORD_EXPORT },
-  MARKDOWN: { extension: 'md', mime: 'text/markdown; charset=utf-8', version: '7', cost: CREDIT_COSTS.MARKDOWN_EXPORT },
+  PDF: { extension: 'pdf', mime: 'application/pdf', version: '13', cost: CREDIT_COSTS.PDF_EXPORT },
+  WORD: { extension: 'docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', version: '9', cost: CREDIT_COSTS.WORD_EXPORT },
+  MARKDOWN: { extension: 'md', mime: 'text/markdown; charset=utf-8', version: '8', cost: CREDIT_COSTS.MARKDOWN_EXPORT },
 } as const;
 type ExportFormat = keyof typeof FORMATS;
 type Context = { params: Promise<{ id: string }> };
@@ -42,7 +42,7 @@ async function getAuthorizedAudit(request: Request, id: string) {
     where: { id },
     select: {
       id: true, userId: true, reportVersion: true, title: true, source: true, publishedAt: true,
-      newsSummary: true, auditResultJson: true, originalContent: true, completionMarkdown: true, modelName: true,
+      newsSummary: true, auditResultJson: true, originalContent: true, modelName: true,
       modelDisplayNameSnapshot: true, reasoningDepth: true, reportLanguage: true, createdAt: true,
     },
   });
@@ -114,7 +114,11 @@ export async function POST(request: Request, { params }: Context) {
       prisma.exportArtifact.findFirst({ where: ready, select: { id: true } }),
     ]);
     const report = buildReportExport(audit, { includeOriginal, followups });
-    const snapshotHash = sha256(JSON.stringify(report));
+    const image = format === 'MARKDOWN' ? null : await prisma.auditImage.findUnique({
+      where: { auditId: id }, select: { jpeg: true, digest: true },
+    });
+    const photo = image?.jpeg ? Buffer.from(image.jpeg) : undefined;
+    const snapshotHash = sha256(JSON.stringify([report, image?.digest ?? null]));
     if (existing?.status === 'READY' && existing.content && existing.templateVersion === version && existing.snapshotHash === snapshotHash) {
       return downloadResponse(scope, includeOriginal, existing, filename, false);
     }
@@ -126,9 +130,9 @@ export async function POST(request: Request, { params }: Context) {
     }
 
     const generated = format === 'PDF'
-      ? await (await import('@/lib/pdf-renderer')).renderPdfExport(report)
+      ? await (await import('@/lib/pdf-renderer')).renderPdfExport(report, photo)
       : format === 'WORD'
-        ? await (await import('@/lib/docx-renderer')).renderWordExport(report)
+        ? await (await import('@/lib/docx-renderer')).renderWordExport(report, photo)
         : Buffer.from(renderMarkdownExport(report), 'utf8');
     const hash = sha256(generated);
     const data = {

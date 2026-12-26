@@ -1,3 +1,4 @@
+import { browserFeedId, searchArchive } from '@/lib/home-news-history';
 import { after, NextResponse } from 'next/server';
 import { AccessError, reserveAccessAttempt } from '@/lib/access';
 import { articleCrawlerEnabled, crawlRecentArticles } from '@/lib/article-crawl';
@@ -62,6 +63,19 @@ export async function GET(request: Request) {
     const crawl = configSource === 'admin' && articleCrawlerEnabled();
     const cacheKey = homeNewsCacheKey(sources, language);
     const cached = await readHomeSnapshot(cacheKey);
+    const params = new URL(request.url).searchParams;
+    if (params.has('keyword')) {
+      const keyword = params.get('keyword')!.trim();
+      const source = params.get('source') || 'all';
+      const allowed = sources.filter(item => source === 'all' || browserFeedId(item) === source);
+      if (!allowed.length || !keyword || keyword.length > 128) return unavailable(400);
+      const headlines = await searchArchive(allowed, keyword, cached?.data);
+      const { sourceHeadlines } = homeNewsPayload({
+        headlines, fetchedAt: new Date().toISOString(), index: [], sourceErrors: [], indexAvailable: false,
+      }, allowed, language);
+      const decorated = new Map(Object.values(sourceHeadlines || {}).flat().map(item => [item.url, item]));
+      return NextResponse.json({ headlines: headlines.map(item => decorated.get(item.url)).filter(Boolean) }, { headers: privateHeaders });
+    }
     if (cached?.stale) {
       after(async () => {
         try {

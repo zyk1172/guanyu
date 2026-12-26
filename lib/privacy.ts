@@ -1,3 +1,4 @@
+import { HOME_NEWS_RETENTION_MS } from './home-news-types';
 import { recoverExpiredServiceOperations } from '@/lib/service-operation';
 import { prisma } from '@/lib/prisma';
 import { hashForStorage } from '@/lib/rate-limit';
@@ -234,6 +235,7 @@ export async function cleanupExpiredAuditJobInputs() {
 }
 
 export async function runPrivacyCleanup() {
+  await prisma.newsHeadlineHistory.deleteMany({ where: { postedAt: { lt: new Date(Date.now() - HOME_NEWS_RETENTION_MS) } } });
   const newsSearchCaches = await prisma.newsSearchCache.deleteMany({ where: { expiresAt: { lt: new Date() } } });
   const traffic = await prisma.pageView.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 90 * 86400_000) } } });
   const passkeyChallenges = await prisma.passkeyChallenge.deleteMany({ where: { expiresAt: { lt: new Date() } } });

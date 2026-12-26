@@ -1,3 +1,4 @@
+import { archiveNews, searchArchive } from '../lib/home-news-history';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {NextRequest} from 'next/server';
@@ -75,6 +76,26 @@ async function main(){
   assert.ok(payload.stories.every(story => story.headline.sourceId !== publicCustomId));
   assert.equal(payload.sourceHeadlines?.[publicCustomId].length, 8, 'per-source results survive the global ranking cap');
   assert.ok(payload.sourceHeadlines?.[publicCustomId].every(headline => headline.sourceId === publicCustomId));
+  const historical = { ...custom, title: '人工智能与职业培训' + suffix,
+    url: 'https://news.example/historical/' + suffix, publishedAt: new Date(now - 2 * 86400000).toISOString() };
+  const recent = { ...custom, title: '教育领域研究' + suffix, summary: '人工智能与职业培训',
+    url: 'https://news.example/recent/' + suffix, publishedAt: new Date(now - 60000).toISOString() };
+  const expired = { ...historical, url: historical.url + '/old', publishedAt: new Date(now - 8 * 86400000).toISOString() };
+  await archiveNews(contexts[0].sources, { ...snapshot, headlines: [historical, expired] });
+  await archiveNews(contexts[0].sources, { ...snapshot, headlines: [recent, recent] });
+  const matches = await searchArchive(contexts[0].sources, '人工智能', undefined, now);
+  assert.deepEqual(matches.map(item => item.url), [historical.url, recent.url]);
+  assert.deepEqual(await searchArchive(contexts[1].sources, '人工智能'), []);
+  assert.deepEqual(await searchArchive(contexts[0].sources, '人工智能', undefined, now + 8 * 86400000), []);
+  const historyRequest = await request(users[0]);
+  const search = (source: string) => home(new NextRequest(historyRequest.url + '&source=' + source + '&keyword=' +
+    encodeURIComponent('人工智能'), { headers: historyRequest.headers }));
+  const localized = await (await search(publicCustomId)).json();
+  assert.equal(localized.headlines.length, 2);
+  assert.equal(localized.headlines[0].sourceId, publicCustomId);
+  assert.ok(!JSON.stringify(localized).includes('feed.xml'));
+  assert.deepEqual((await (await search('dw-news')).json()).headlines, []);
+  assert.equal((await search('foreign-source')).status, 400);
   const discoverySource = RSS_SOURCE_CATALOG.find(source => source.id === 'dialogue-earth')!;
   const discovery = homeNewsPayload({
     ...snapshot, headlines: [{ ...custom, sourceId: discoverySource.id, sourceName: discoverySource.name, summary: undefined }],
@@ -116,6 +137,6 @@ async function main(){
   await assert.rejects(refreshHomeSnapshot(leaseKey, contexts[0].sources, 'zh-CN', async () => snapshot), FeedRefreshingError);
   assert.equal(await prisma.audit.count({where:{userId:{in:users}}}),0);assert.equal(await prisma.pointTransaction.count({where:{userId:{in:users}}}),0);
   console.log('Home news smoke passed: personal-source isolation, anonymous scope, locale-safe catalog, conditional reads, hourly freshness and stale-on-error retention, concurrent refresh and superseded lease protection, future dates, signed image boundary and no model/report/credit side effects.');
- }finally{await prisma.newsSearchCache.deleteMany({where:{cacheKey:{in:keys}}});await prisma.user.deleteMany({where:{id:{in:users}}});await prisma.$disconnect()}
+ }finally{await prisma.newsHeadlineHistory.deleteMany({where:{headline:{contains:suffix}}});await prisma.newsSearchCache.deleteMany({where:{cacheKey:{in:keys}}});await prisma.user.deleteMany({where:{id:{in:users}}});await prisma.$disconnect()}
 }
 main().catch(error=>{console.error(error);process.exitCode=1});

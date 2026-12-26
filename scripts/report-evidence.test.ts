@@ -120,7 +120,7 @@ test('reader paragraphs show and export the same traceable evidence, including a
   });
   const markdown = renderMarkdownExport(report);
   const [firstSection, notes] = markdown.split('## 1. Sources and evidence');
-  assert.equal(report.title, reading.headline);
+  assert.equal(report.title, article.title);
   assert.match(firstSection, /## The story/);
   assert.match(firstSection, /Support reached 60%/);
   assert.match(firstSection, /\[1\]/);

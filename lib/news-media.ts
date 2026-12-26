@@ -95,7 +95,7 @@ export function coverFromHtml(html: string, url: string) {
   return values.slice(0, 4);
 }
 
-export async function fetchNewsThumbnail(ticket: ImageTicket, options: { request?: RequestImage; now?: number } = {}) {
+export async function fetchNewsThumbnail(ticket: ImageTicket, options: { request?: RequestImage; now?: number; original?: boolean } = {}) {
   const request = options.request || safeOutboundRequest, deadline = Date.now() + 12_000;
   const fetch = async (input: string, isImage: boolean) => {
     let url = input;
@@ -121,6 +121,11 @@ export async function fetchNewsThumbnail(ticket: ImageTicket, options: { request
     const image = sharp(response.body, { limitInputPixels: 8_000_000, animated: false });
     const metadata = await image.metadata();
     if (!['jpeg','png','webp','avif','heif','gif'].includes(metadata.format || '') || (metadata.width || 0) < 80 || (metadata.height || 0) < 50) throw new Error('not_news_image');
+    if (options.original) {
+      // Preserve the article aspect ratio for print and strip EXIF/XMP, including source URLs.
+      return image.rotate().resize({ width: 1200, height: 900, fit: 'inside', withoutEnlargement: true })
+        .flatten({ background: 'white' }).jpeg({ quality: 86 }).toBuffer();
+    }
     return image.rotate().resize({ width: 640, height: 360, fit: 'cover', withoutEnlargement: true }).webp({ quality: 78 }).toBuffer();
   };
   if (ticket.image) { try { return await resize(ticket.image); } catch { /* Try the same article's declared cover, never an unrelated photo. */ } }
@@ -133,7 +138,7 @@ export async function fetchNewsThumbnail(ticket: ImageTicket, options: { request
   throw new Error('no_news_image');
 }
 export async function cachedNewsThumbnail(ticket: ImageTicket, options?: Parameters<typeof fetchNewsThumbnail>[1]) {
-  const key = privacyHmacHash(`news-thumb:${ticket.article}:${ticket.image}`), cached = imageCache.get(key);
+  const key = privacyHmacHash(`news-thumb:${options?.original ? "print" : "web"}:${ticket.article}:${ticket.image}`), cached = imageCache.get(key);
   if (cached && cached.expires > Date.now()) { if (!cached.data) throw new Error('no_news_image');return cached.data; }
   const current = pending.get(key);if (current) return current;
   const task = (async () => {

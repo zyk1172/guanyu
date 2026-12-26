@@ -1,3 +1,4 @@
+import PublisherPhoto from './PublisherPhoto';
 import { getReportText } from '@/lib/report-display-core.mjs';
 import type { ReportReading } from '@/lib/report-reading';
 import type { ReportLanguage } from '@/lib/types';
@@ -5,13 +6,15 @@ import { Panel } from './ui/controls';
 import { ReportDisclosure } from './ReportDisclosure';
 import ReportText from './ReportText';
 
-export default function ReportBrief({ reading, language, conclusion }: { reading: ReportReading; language: ReportLanguage; conclusion?: string }) {
+export default function ReportBrief({ reading, language, conclusion, auditId, source }: { auditId?: string; source?: string; reading: ReportReading; language: ReportLanguage; conclusion?: string }) {
   if (!reading.paragraphs.length && !conclusion) return null;
   const existing = reading.paragraphs.find(paragraph => paragraph.text === conclusion);
   const copy = (key: string) => getReportText(key, language);
   return (
     <Panel as="article" id="report-brief" data-reading-section={copy('readerArticle')} aria-label={copy('readerArticle')} className="report-brief">
       <h2 className="ui-panel-title mb-3">{copy('readerArticle')}</h2>
+      <div className="brief-columns">
+      <PublisherPhoto className="brief-photo" auditId={auditId} source={source || ''} />
       <div className="report-prose">
         {conclusion && !existing && <div id="report-conclusion" className="report-lead"><p><ReportText>{conclusion}</ReportText></p></div>}
         {reading.paragraphs.map((paragraph, index) => (
@@ -20,6 +23,7 @@ export default function ReportBrief({ reading, language, conclusion }: { reading
             <ParagraphEvidence paragraph={paragraph} originalUrl={reading.originalUrl} language={language} />
           </div>
         ))}
+      </div>
       </div>
     </Panel>
   );

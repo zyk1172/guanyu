@@ -44,6 +44,17 @@ async function loadAudit(id: string) {
 
   const canManage = currentAudit.userId === userId || isSuperAdmin;
   const dto = withHistoricalAuditModelName(auditDtoForAccess(currentAudit, canManage, isSuperAdmin));
+  // Keep historical completion data available in storage while its reader UI is paused.
+  delete dto.completionMarkdown;
+  delete dto.completionGeneratedAt;
+  try {
+    const result = JSON.parse(dto.auditResultJson);
+    if (result && typeof result === 'object') {
+      delete result.completionMarkdown;
+      delete result.completion_markdown;
+      dto.auditResultJson = JSON.stringify(result);
+    }
+  } catch { /* The reader handles malformed historical reports. */ }
   return {
     audit: {
       ...dto,
