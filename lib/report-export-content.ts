@@ -1,4 +1,7 @@
-import { readCompletionArticle } from './ai-completion-core.mjs';
+import { computeReadWorth } from './readWorth';
+import { normalizeReadWorthLabel } from './read-worth-core.mjs';
+import { getReadWorthDisplayLabel, type AnalysisResult, type ReadWorthLabel } from './types';
+import { shortReadingReason } from './reading-summary';
 import { exportAppendixNotice, exportCopy, exportDisclaimer, exportFieldLabel, exportLocalizedValue, getExportBrand, normalizeExportLanguage } from './export-language-core.mjs';
 import { hasToolCallMarkup } from './model-output';
 import { buildReportReading } from './report-reading';
@@ -198,7 +201,9 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
   const summary = text(audit.newsSummary) || field(report, 'newsSummary', 'news_summary') || field(source, 'whatItSays', 'what_it_says');
   const conclusion = field(report, 'oneSentenceConclusion', 'one_sentence_conclusion', 'oneSentenceJudgment', 'quickConclusion');
   const interpretation = field(source, 'whatItSays', 'what_it_says') || field(report, 'originalReading');
-  const readingValue = exportLocalizedValue(language, field(report, 'readingValue', 'reading_value'));
+  const savedGrade = normalizeReadWorthLabel(record(report.read_worth).label) as ReadWorthLabel | null;
+  const grade = savedGrade || computeReadWorth(report as unknown as AnalysisResult).label;
+  const readingValue = getReadWorthDisplayLabel(grade, language);
   const readingReason = field(report, 'readingValueReason', 'reading_value_reason');
   const readingGuide = field(report, 'normalReaderGuide', 'normal_reader_guide');
   const commonBasis = [...findings, ...evidence].map(item => field(item, 'content', 'detail', 'description', 'limitation')).find(body =>
@@ -256,13 +261,6 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
     }
     return item;
   }));
-  const completedDraft = audit.completionMarkdown || report.completionMarkdown;
-  const article = readCompletionArticle(completedDraft);
-  if (article) {
-    add(label('AI 改写新闻稿', 'AI-rewritten article'), [{ heading: article.title, body: article.paragraphs.join('\n\n') }]);
-  } else {
-    add(label('AI 补充分析', 'AI supplementary analysis'), [prose(completedDraft)]);
-  }
   const followups = (options.followups ?? []).filter(turn => !hasToolCallMarkup(turn.answer));
   add(label('已完成追问', 'Completed follow-ups'), followups.map((turn, index): ExportEntry => {
     const relevant = articleSourceRelevance(audit.title, audit.originalContent || audit.newsSummary, turn.question);
@@ -328,7 +326,6 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
     })),
   };
   const publisher = [
-    reading.headline !== audit.title ? audit.title : '',
     text(audit.source),
     dateLabel(text(audit.publishedAt), language),
   ].filter(Boolean).join(' · ');
@@ -336,7 +333,14 @@ export function buildReportExport(audit: ExportAudit, options: ExportOptions = {
   const appendix = options.includeOriginal ? cleanAppendix(audit.originalContent, language) : '';
 
   return {
-    title: reading.headline,
+    title: text(audit.title).replace(/\s+/gu, ' ') || reading.headline,
+    source: text(audit.source) || label('来源未注明', 'Unspecified'),
+    publicationDate: dateLabel(text(audit.publishedAt), language) || label('日期未注明', 'Undated'),
+    sourceLabel: label('原文来源', 'Source'),
+    dateLabel: label('发表日期', 'Publication date'),
+    caption: label('图片来源', 'Photo source') + ' · ' + (text(audit.source) || label('原报道', 'Original article')),
+    grade: readingValue,
+    reason: shortReadingReason(readingReason, language),
     reading: readingSection,
     readingEvidence: { title: reportText('readerEvidence'), entries: evidenceEntries },
     subtitle: label('新闻叙事审视报告', 'News Narrative Review Report'),
@@ -421,6 +425,8 @@ export function renderMarkdownExport(report: ReportExport) {
   const body = [
     `# ${report.title}`,
     [report.publisher, report.original && markdownLink(report.original)].filter(Boolean).join(' · '),
+    '**' + report.grade + '**　' + report.reason,
+    '---',
     ...(report.reading.entries.length ? [`## ${report.reading.title}`, ...report.reading.entries.map(renderEntry)] : []),
     ...sections.filter(section => section.kind !== 'appendix').map(section => {
       const heading = `## ${section.title}`;
@@ -456,5 +462,8 @@ export function renderMarkdownExport(report: ReportExport) {
     report.disclaimer,
   ].filter(Boolean).join('\n\n');
   const appendix = sections.find(section => section.kind === 'appendix');
-  return appendix ? `${body}\n\n## ${appendix.title}\n\n${appendix.entries.map(renderEntry).join('\n\n')}` : body;
+  const output = appendix ? `${body}\n\n## ${appendix.title}\n\n${appendix.entries.map(renderEntry).join('\n\n')}` : body;
+  // Older reports or verbatim appendices can contain image markup. Strip it
+  // from the text edition while preserving normal source links and quotes.
+  return output.replace(/!\[[^\]\n]*\](?:\([^\n]*?\)|\[[^\]\n]*\])|<img\b[^>]*>/giu, '');
 }

@@ -26,6 +26,7 @@ html[data-theme="newspaper"] {
   --color-input-bg: #ffffff;
   --color-input-border: #cbd8df;
   --color-link: #087b69;
+  --color-publisher: #3473a5;
   --color-chart-default: #66707a;
   --color-chart-risk: #b43838;
   --color-chart-warning: #926116;
@@ -67,6 +68,7 @@ html[data-theme="night"] {
   --color-input-bg: #111821;
   --color-input-border: #34404c;
   --color-link: #76e6cb;
+  --color-publisher: #92ccfa;
   --color-chart-default: #7f8fa3;
   --color-chart-risk: #c86b72;
   --color-chart-warning: #c99a5b;
@@ -106,6 +108,7 @@ html[data-theme="kids"] {
   --color-input-bg: #ffffff;
   --color-input-border: #bfdbfe;
   --color-link: #2563eb;
+  --color-publisher: #396eb0;
   --color-chart-default: #5f7ea7;
   --color-chart-risk: #dc6262;
   --color-chart-warning: #d98a20;
@@ -450,3 +453,42 @@ html[data-theme] code {
 }
 
 html[data-theme] .workspace-page { background-color: var(--color-bg) !important; }
+
+.publisher-photo {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--ui-control-radius);
+  container-type: inline-size;
+  background: var(--color-surface-muted);
+}
+.publisher-photo img, .publisher-photo span {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.publisher-photo span {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  overflow-wrap: anywhere;
+  padding: 5%;
+  color: white;
+  font: 600 8cqw/1.3 var(--font-ui);
+}
+.publisher-photo .article-photo { object-fit: cover; }
+.audit-heading { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; overflow-wrap: anywhere; }
+.audit-heading > :first-child { flex: 1 1 28rem; }
+.audit-heading .audit-verdict { color: var(--color-link); font-size: 17px; line-height: 1.65; }
+.audit-heading .audit-verdict strong { margin-inline-end: 8px; }
+.audit-byline { font-size: 14px; }
+.audit-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.brief-columns { display: grid; align-items: start; gap: 20px; }
+.brief-columns .report-prose { max-width: none; min-width: 0; }
+@media (min-width: 768px) {
+  .brief-columns { grid-template-columns: minmax(0,1fr) 34%; gap: 24px; }
+  .brief-photo { grid-column: 2; grid-row: 1; }
+  .brief-columns .report-prose { grid-column: 1; grid-row: 1; }
+}

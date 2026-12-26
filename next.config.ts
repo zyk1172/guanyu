@@ -11,11 +11,13 @@ const nextConfig: NextConfig = {
   // build:app also checks the generated route types with the TypeScript 7 CLI.
   experimental: { useTypeScriptCli: false },
   ...(allowedDevOrigins?.length ? { allowedDevOrigins } : {}),
+  serverExternalPackages: ['subset-font'],
   outputFileTracingIncludes: {
     '/api/billing/orders/\[id\]/qr': ['./lib/payment-assets/*.jpg'],
-    '/api/audits/[id]/export': [
-      // PDF export embeds regular and bold CJK faces from the server file system.
+    '/api/audits/\\[id\\]/export': [
+      './node_modules/harfbuzzjs/dist/harfbuzz-subset.wasm',
       './public/fonts/NotoSansSC-Regular.ttf',
+      './public/fonts/NotoSerifSC-SemiBold.ttf',
       './public/fonts/NotoSansSC-Bold.ttf',
       './public/fonts/NotoSansKR-Regular.ttf',
       './public/fonts/NotoSansKR-Bold.ttf',

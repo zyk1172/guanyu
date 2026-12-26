@@ -196,6 +196,7 @@ model Audit {
   exportArtifacts               ExportArtifact[]
   followups                     ReportFollowup[]
   publicViews                   AuditPublicView[]
+  image                         AuditImage?
 
   @@index([userId])
   @@index([heatScore])
@@ -670,4 +671,26 @@ model AuditManagementRequest {
 
   @@id([userId, requestId])
   @@index([createdAt])
+}
+
+model NewsHeadlineHistory {
+  feedKey    String
+  articleKey String
+  headline   String
+  title      String
+  summary    String
+  postedAt   DateTime
+  observedAt DateTime
+
+  @@id([feedKey, articleKey])
+  @@index([articleKey])
+  @@index([postedAt])
+}
+
+model AuditImage {
+  auditId     String   @id
+  audit       Audit    @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  jpeg        Bytes?
+  digest      String?
+  retryAfter  DateTime
 }

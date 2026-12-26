@@ -918,6 +918,19 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
       return dbRecord;
     });
     const dbRecord = committed.result;
+    if (sourceContentIsWeb) {
+      try {
+        after(async () => {
+          try {
+            const { ensureAuditImage } = await import('./audit-image');
+            await ensureAuditImage(dbRecord);
+          } catch { /* The reader can try again. */ }
+        });
+      } catch {
+        // Standalone workers and scripts have no Next request scope.
+        // The first reader request can still save the image.
+      }
+    }
     await recordModelUsage({
       userId,
       auditId: dbRecord.id,

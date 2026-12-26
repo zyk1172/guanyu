@@ -1,5 +1,6 @@
 'use client';
 
+import { Eye, Globe, Lock } from 'lucide-react';
 import AnalysisResultView from '@/components/AnalysisResult';
 import Header from '@/components/Header';
 import { useUiLanguage } from '@/components/LanguageProvider';
@@ -62,32 +63,33 @@ export default function AuditDetailsClient({ auditRecord: initialAuditRecord, ca
     summary: auditRecord.newsSummary,
     originalContent: auditRecord.originalContent,
   }) : null;
-  const headline = reading?.headline || auditRecord.title;
-  const sourceLine = [headline === auditRecord.title ? '' : auditRecord.title, auditRecord.source, auditRecord.publishedAt]
+  const sourceLine = [auditRecord.source, auditRecord.publishedAt]
     .filter(Boolean).join(' · ');
 
   return (
     <main className="workspace-page">
       <Header />
       <div id="main-content" tabIndex={-1} className="reading-container space-y-5">
-        <div className="reading-heading flex flex-col justify-between gap-5 md:flex-row md:items-start">
-          <div className="min-w-0 space-y-1">
-            <h1 className="break-words">{headline}</h1>
-            {sourceLine && <p className="break-words text-sm text-[var(--color-text-muted)]">{sourceLine}</p>}
-          </div>
-          <div className="flex w-full flex-wrap items-center gap-2 text-xs font-bold md:w-auto md:justify-end">
-            {isAuthor && (
-              <Button variant="secondary" aria-pressed={auditRecord.isPublic} onClick={togglePublic}>
-                {auditRecord.isPublic ? `🟢 ${t('audit.public')}` : `🔒 ${t('audit.private')}`}
-              </Button>
-            )}
-            <span className="ui-badge text-[var(--color-text-subtle)] bg-[var(--color-surface-muted)] border border-[var(--color-border)]">🔥 {t('audit.views', undefined, { count: auditRecord.viewCount })}</span>
-          </div>
-        </div>
-
         {auditResultParsed && reading ? (
           <div className="space-y-4 sm:space-y-5">
             <AnalysisResultView
+              renderHeading={(grade, reason, actions) => (
+                <div className="reading-heading audit-heading">
+                  <div className="min-w-0 space-y-2">
+                    <h1>{auditRecord.title}</h1>
+                    <p className="audit-verdict"><strong>{grade}</strong> {reason}</p>
+                    {sourceLine && <p className="audit-byline">{sourceLine}</p>}
+                  </div>
+                  <div className="audit-tools">
+                    {isAuthor && <Button aria-pressed={auditRecord.isPublic} onClick={togglePublic}>
+                      {auditRecord.isPublic ? <Globe /> : <Lock />}
+                      {auditRecord.isPublic ? t('audit.public') : t('audit.private')}
+                    </Button>}
+                    <span className="ui-counter"><Eye aria-hidden="true" />{t('audit.views', undefined, { count: auditRecord.viewCount })}</span>
+                    {actions}
+                  </div>
+                </div>
+              )}
               relatedCoverage={isOwner ? <RelatedCoverage auditId={auditRecord.id} /> : undefined}
               result={auditResultParsed}
               reading={reading}

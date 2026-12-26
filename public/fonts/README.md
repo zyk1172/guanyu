@@ -17,3 +17,8 @@ Source file hashes:
 The existing `LICENSE-NotoSansSC.txt` and `LICENSE-NotoSansKR.txt` apply to both
 weights. FontTools is needed only to regenerate font assets, not to build or run
 the application.
+
+The text-only PDF cover uses the 600 instance of [Noto Serif SC](https://github.com/google/fonts/tree/main/ofl/notoserifsc).
+Source NotoSerifSC[wght].ttf SHA-256 is 050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9.
+Generated with `fonttools varLib.instancer NotoSerifSC.ttf wght=600 --update-name-table -o NotoSerifSC-SemiBold.ttf`.
+See LICENSE-NotoSerifSC.txt. Word embeds subsets of the open Noto families for the text in the downloaded report. For further editing with additional glyphs, install the corresponding Noto faces locally.

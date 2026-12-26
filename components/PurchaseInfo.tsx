@@ -40,7 +40,7 @@ export default function PurchaseInfo({ page, products, supportEmail }: Props) {
     {page === 'terms' && <>
       <section className="space-y-2">
         <h2 className="ui-panel-title">{text('使用观隅', 'Using Guanyu')}</h2>
-        <p>{text('观隅的分析报告提供来源与核验线索，请结合原文和证据判断。请仅提交有权使用的内容，并遵守适用法律和来源的使用条款。', 'Guanyu reports offer sources and leads for verification. Review the original articles and evidence before relying on a report. Submit only material you have permission to use and follow applicable law and the source’s terms.')}</p>
+        <p>{text('观隅的分析报告提供来源与核验线索，请结合原文和证据判断。涉及推断的内容需结合更多来源验证，不应直接视为事实。请仅提交有权使用的内容，并遵守适用法律和来源的使用条款。', 'Guanyu reports offer sources and leads for verification. Review the original articles and evidence before relying on a report. Check inferences against additional sources before treating them as facts. Submit only material you have permission to use and follow applicable law and the source’s terms.')}</p>
       </section>
       <section className="space-y-2">
         <h2 className="ui-panel-title">{text('购买与交付', 'Purchases and delivery')}</h2>

@@ -2,7 +2,7 @@
 
 import ReportEventTimeline from '@/components/ReportEventTimeline';
 
-import { readCompletionArticle } from '@/lib/ai-completion-core.mjs';
+import { shortReadingReason } from '@/lib/reading-summary';
 import { reportFilename } from '@/lib/report-filename.mjs';
 import { Button, ButtonLink, Input, Panel } from '@/components/ui/controls';
 import { buildReportExport, renderMarkdownExport } from '@/lib/report-export-content';
@@ -37,13 +37,13 @@ import {
 } from '../lib/types';
 import AuditCharts, { ScoreBars } from './AuditCharts';
 import DiscussionBoard from './DiscussionBoard';
-import GuanyuCardButton from './GuanyuCardButton';
+import Dialog from './ui/Dialog';
 import InteractiveQA, { ChatMessage, type InteractiveQAHandle } from './InteractiveQA';
 import SuggestedQuestions, { type QuestionAction } from './SuggestedQuestions';
 import { useUiLanguage } from './LanguageProvider';
 import ReadingNavigation from './ReadingNavigation';
 import ReadWorthVerdict from './ReadWorthVerdict';
-import { CircleCheck, CircleHelp, Search } from 'lucide-react';
+import { CircleCheck, CircleHelp, Download, Search } from 'lucide-react';
 import { DetailButton, ReportDisclosure } from './ReportDisclosure';
 import ReportBrief, { ParagraphEvidence } from './ReportBrief';
 import ReportText, { ReportEmphasisContext } from './ReportText';
@@ -54,6 +54,7 @@ interface AnalysisResultProps {
   result: AnalysisResult;
   reading: ReportReading;
   reportActions?: React.ReactNode;
+  renderHeading?: (grade: string, reason: string, actions: React.ReactNode) => React.ReactNode;
   relatedCoverage?: React.ReactNode;
   auditId?: string;
   canUpdateVerification?: boolean;
@@ -490,106 +491,10 @@ function WebVerificationView({ report }: { report: DeepAnalysisResult }) {
   );
 }
 
-function AiCompletionButton({ auditId, reportLanguage }: { auditId: string; reportLanguage: string }) {
-  const { t: uiText } = useUiLanguage();
-  const [markdown, setMarkdown] = useState<string | null>(null);
-  const article = readCompletionArticle(markdown);
-  const [completionVersion, setCompletionVersion] = useState<string | null>(null);
-  const [completionLoadedFor, setCompletionLoadedFor] = useState<string | null>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [showControls, setShowControls] = useState(false);
-  const activeModel = useActiveModel('completion');
-  const text = (key: string) => getReportText(key, reportLanguage);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch(`/api/audits/${encodeURIComponent(auditId)}/completion`, { signal: controller.signal, cache: 'no-store' })
-      .then(response => {
-        if (!response.ok) throw new Error('Completion load failed');
-        return response.json();
-      })
-      .then(data => {
-        if (!controller.signal.aborted && data) {
-          setMarkdown(readCompletionArticle(data.markdown) ? data.markdown : null);
-          setCompletionVersion(data.generatedAt ?? null);
-          setCompletionLoadedFor(auditId);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setError(getReportText('completionFailed', reportLanguage));
-      });
-    return () => controller.abort();
-  }, [auditId, reportLanguage]);
-
-  const generate = async () => {
-    setIsGenerating(true);
-    setError(null);
-    try {
-      const response = await fetch(`/api/audits/${encodeURIComponent(auditId)}/completion`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ requestId: crypto.randomUUID(), expectedCompletionGeneratedAt: completionVersion }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || text('completionFailed'));
-      if (response.status === 202) throw new Error(data.message || text('generatingCompletion'));
-      setMarkdown(String(data.markdown || ''));
-      setCompletionVersion(data.generatedAt ?? null);
-    } catch (requestError: any) {
-      setError(requestError?.message || text('completionFailed'));
-    } finally {
-      setIsGenerating(false);
-    }
-  };
-
-  const download = () => {
-    if (!markdown || !article) return;
-    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = reportFilename(article.title, 'md');
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  return (
-    <>
-      <Button variant="secondary" type="button" onClick={() => setShowControls((value) => !value)} disabled={isGenerating} aria-expanded={showControls}>
-        {isGenerating ? text('generatingCompletion') : text('aiCompletion')}
-      </Button>
-      {showControls && (
-        <div className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2">
-            <p className="text-xs leading-relaxed text-[var(--color-text-muted)]">
-              {uiText('modelSelector.accountModelHint', '使用账号设置中当前激活的模型。')}
-            </p>
-            <Button variant="primary" type="button" onClick={generate} disabled={completionLoadedFor !== auditId || isGenerating || activeModel.loading}>
-              {isGenerating ? text('generatingCompletion') : `${text('aiCompletion')} · ${activeModel.source === 'custom' ? '0' : activeModel.estimatedCost} ${uiText('modelSelector.credits', '点')}`}
-            </Button>
-          </div>
-        </div>
-      )}
-      {error && <span role="alert" className="w-full text-sm text-[var(--color-danger)]">{error}</span>}
-      {article && (
-        <Panel className="w-full">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] pb-2">
-            <h3 className="text-sm font-bold text-[var(--color-text)]">{text('completionPreview')}</h3>
-            <Button variant="secondary" type="button" onClick={download}>{text('downloadCompletion')}</Button>
-          </div>
-          <article className="mx-auto max-w-3xl space-y-4 [overflow-wrap:anywhere]">
-            <h4 className="ui-page-title">{article.title}</h4>
-            {article.paragraphs.map((paragraph: string, index: number) => <p key={index} className="text-base leading-7">{paragraph}</p>)}
-          </article>
-        </Panel>
-      )}
-    </>
-  );
-}
-
 function ReportActions({ report, originalContent, qaMessages, auditId }: { report: QuickAnalysisResult | DeepAnalysisResult; originalContent?: string; qaMessages: ChatMessage[]; auditId?: string }) {
-  const { t } = useUiLanguage();
+  const { t, language } = useUiLanguage();
+  const [open, setOpen] = useState(false);
+  const label = language.startsWith('zh') ? '导出报告' : 'Export report';
   const reportLanguage = normalizeReportLanguage(report.meta.reportLanguage);
   const [includeOriginal, setIncludeOriginal] = useState(false);
   const [exporting, setExporting] = useState<'MARKDOWN' | 'PDF' | 'WORD' | null>(null);
@@ -655,7 +560,10 @@ function ReportActions({ report, originalContent, qaMessages, auditId }: { repor
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div id="report-actions">
+      <Button aria-haspopup="dialog" variant="primary" onClick={() => setOpen(true)}><Download />{label}</Button>
+      <Dialog open={open} title={label} closeLabel={language.startsWith('zh') ? '关闭' : 'Close'} onClose={() => setOpen(false)}>
+      <div className="flex flex-wrap items-center gap-2">
       {canIncludeOriginal && <label className="ui-label flex min-h-11 w-full cursor-pointer items-center gap-2">
         <Input type="checkbox" checked={withOriginal} onChange={event => setIncludeOriginal(event.target.checked)} disabled={!!exporting} />
         {t('export.includeOriginal')}
@@ -665,9 +573,11 @@ function ReportActions({ report, originalContent, qaMessages, auditId }: { repor
       <Button variant="primary" onClick={() => void download('MARKDOWN')} disabled={!!exporting} busy={exporting === 'MARKDOWN'}>
         {exporting === 'MARKDOWN' ? t('export.generating') : `${t('export.markdown', getReportText('exportMarkdown', reportLanguage))}${auditId ? ` · 1 ${t('billing.creditUnit')}` : ''}`}
       </Button>
-      {auditId && <AiCompletionButton auditId={auditId} reportLanguage={reportLanguage} />}
-      {auditId && <GuanyuCardButton auditId={auditId} title={report.meta.title} reportLanguage={reportLanguage} />}
+
+
       {exportError && <span role="alert" className="w-full text-sm text-[var(--color-danger)]">{exportError}</span>}
+      </div>
+      </Dialog>
     </div>
   );
 }
@@ -713,17 +623,15 @@ function ConclusionLayers({ report }: { report: DeepAnalysisResult }) {
     { title: text('reasonableDoubts'), items: report.conclusionLayers.reasonableDoubts, Icon: Search },
     { title: text('cannotJudge'), items: report.conclusionLayers.cannotJudgeYet, Icon: CircleHelp },
   ];
-  const extra = groups.reduce((total, group) => total + Math.max(0, group.items.length - 1), 0);
-  return <DetailSection id="report-conclusion-layers" title={text('conclusionLayers')} language={language}
-    label={extra ? text('moreConclusions') + ' (' + extra + ')' : undefined}>
-    {expanded => <div className="report-layers">
+  return <Section id="report-conclusion-layers" title={text('conclusionLayers')}>
+    <div className="report-layers">
       {groups.map(({ title, items, Icon }) => <div key={title}>
         <h3><Icon size={18} aria-hidden="true" />{title}</h3>
-        {items.length ? <ul>{(expanded ? items : items.slice(0, 1)).map((item, i) =>
+        {items.length ? <ul>{items.map((item, i) =>
           <li key={i}><ReportText>{item}</ReportText></li>)}</ul> : <p>{text('noItems')}</p>}
       </div>)}
-    </div>}
-  </DetailSection>;
+    </div>
+  </Section>;
 }
 
 function DeepReportView({ report, reading, notes, originalContent, auditId, canUpdateVerification, onVerificationUpdated, questionAction }: { report: DeepAnalysisResult; originalContent?: string; reading: ReportReading; notes: Map<number, ReportReading['paragraphs'][number]>; auditId?: string; canUpdateVerification?: boolean; onVerificationUpdated?: (result: unknown, outcome: ManualVerificationOutcome) => void; questionAction?: QuestionAction }) {
@@ -884,7 +792,7 @@ function DeepReportView({ report, reading, notes, originalContent, auditId, canU
   );
 }
 
-export default function AnalysisResultView({ result: rawResult, reading, reportActions, relatedCoverage, auditId, originalContent, auditMeta, canUpdateVerification = false }: AnalysisResultProps) {
+export default function AnalysisResultView({ result: rawResult, reading, renderHeading, reportActions, relatedCoverage, auditId, originalContent, auditMeta, canUpdateVerification = false }: AnalysisResultProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [workingResult, setWorkingResult] = useState<AnalysisResult>(rawResult);
   const [verificationNotice, setVerificationNotice] = useState<string | null>(null);
@@ -913,8 +821,10 @@ export default function AnalysisResultView({ result: rawResult, reading, reportA
       return false;
     }),
   } : reading;
-  const toolsLabel = getReportText('readerTools', reportLanguage);
-  const showReportActions = !auditId || canUpdateVerification || isQuick(result);
+  const exports = (!auditId || canUpdateVerification || isQuick(result)) ? (
+    <ReportActions report={result} originalContent={originalContent} qaMessages={qaMessages}
+      auditId={!isQuick(result) && canUpdateVerification ? auditId : undefined} />
+  ) : null;
 
   useEffect(() => {
     // Audit data may arrive after the initial fragment navigation.
@@ -936,13 +846,18 @@ export default function AnalysisResultView({ result: rawResult, reading, reportA
 
   return (
     <div className="motion-content-enter report-reading space-y-5">
+      {renderHeading ? renderHeading(
+        getReadWorthDisplayLabel(readWorth.label, reportLanguage),
+        shortReadingReason(result.readingValueReason || '', reportLanguage),
+        exports,
+      ) : exports && <div className="flex justify-end">{exports}</div>}
       {verificationNotice && <div data-verification-toast role="status" className="rounded-lg border border-[var(--color-success)]/35 bg-[color-mix(in_srgb,var(--color-success)_10%,var(--color-surface))] px-3 py-2 text-xs font-bold text-[var(--color-success)]">{verificationNotice}</div>}
       <div className={isQuick(result) ? undefined : 'report-layout'}>
         {!isQuick(result) && <ReadingNavigation language={result.meta.reportLanguage} contentRef={contentRef} />}
         <div ref={contentRef} className="report-content min-w-0">
           <ReportEmphasisContext.Provider value={isDeep(result) ? result.emphasisPhrases || [] : []}>
           <div className="space-y-4 sm:space-y-5">
-            <ReportBrief reading={brief} language={reportLanguage} conclusion={isDeep(result) ? result.oneSentenceConclusion : undefined} />
+            <ReportBrief auditId={auditId} source={auditMeta?.source || result.meta.source} reading={brief} language={reportLanguage} conclusion={isDeep(result) ? result.oneSentenceConclusion : undefined} />
             {!isQuick(result) && <ConclusionLayers report={result} />}
             {result.eventTimeline && <ReportEventTimeline timeline={result.eventTimeline} language={reportLanguage} />}
             {auditId && <ButtonLink variant="secondary" href="#report-followup">{getReportText('readerFollowup', reportLanguage)}</ButtonLink>}
@@ -958,12 +873,6 @@ export default function AnalysisResultView({ result: rawResult, reading, reportA
         </div>
       </div>
       {auditId && <InteractiveQA ref={qa} auditId={auditId} activeModel={followupModel} onBusyChange={setIsAsking} messages={qaMessages} onMessagesChange={setQaMessages} />}
-      {showReportActions && (
-        <Panel id="report-actions" aria-labelledby="report-actions-title" className="space-y-3">
-          <h2 id="report-actions-title" className="ui-panel-title">{toolsLabel}</h2>
-          <ReportActions report={result} originalContent={originalContent} qaMessages={qaMessages} auditId={!isQuick(result) && canUpdateVerification ? auditId : undefined} />
-        </Panel>
-      )}
       {auditId && <DiscussionBoard auditId={auditId} />}
     </div>
   );
