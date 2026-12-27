@@ -1,8 +1,7 @@
 'use client';
 
 import type { AnalysisQuote } from '@/lib/analysis-quote';
-import { normalizeReportTone, REPORT_TONES, reportToneLabels, type ReportTone } from '@/lib/report-tone';
-import { Button, Input, Select, Textarea } from '@/components/ui/controls';
+import { Button, Input, Textarea } from '@/components/ui/controls';
 import Dialog from '@/components/ui/Dialog';
 import { ANALYSIS_DRAFT_KEY, decodeAnalysisDraft, encodeAnalysisDraft } from '@/lib/analysis-draft';
 import { NEWS_SEARCH_DRAFT_KEY, decodeNewsSearchDraft, encodeNewsSearchDraft } from '@/lib/news-search-core';
@@ -26,7 +25,6 @@ interface AnalysisFormProps {
     focus: string;
     mode: AnalysisMode;
     reportLanguage: ReportLanguage;
-    reportTone: ReportTone;
     sourceUrl?: string;
     quote: AnalysisQuote;
   }) => Promise<void> | void;
@@ -81,9 +79,6 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
   const [focus, setFocus] = useState('');
   const reportLanguage = normalizeReportLanguage(language);
   const mode: AnalysisMode = 'deep';
-  const [reportTone, setReportTone] = useState<ReportTone>('professional');
-  const toneRef = useRef<ReportTone>('professional');
-  const toneCopy = reportToneLabels(reportLanguage);
   const [urlInput, setUrlInput] = useState('');
   const [parsedSourceUrl, setParsedSourceUrl] = useState('');
   const [selectedNews, setSelectedNews] = useState<NewsArticle | null>(null);
@@ -101,8 +96,6 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
     try {
       const draft = decodeAnalysisDraft(window.sessionStorage.getItem(ANALYSIS_DRAFT_KEY));
       if (draft) {
-        toneRef.current = normalizeReportTone(draft.reportTone);
-        setReportTone(toneRef.current);
         setTitle(draft.title); setSource(draft.source); setContent(draft.content); setFocus(draft.focus);
         setUrlInput(draft.urlInput); setParsedSourceUrl(draft.parsedSourceUrl); setInputMode(draft.inputMode);
         const pending=decodeNewsSearchDraft(sessionStorage.getItem(NEWS_SEARCH_DRAFT_KEY))?.pending;
@@ -126,7 +119,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
 
   const signInWithDraft = () => {
     try {
-      window.sessionStorage.setItem(ANALYSIS_DRAFT_KEY, encodeAnalysisDraft({ title, source, content, focus, reportTone: toneRef.current, urlInput, parsedSourceUrl, inputMode: inputMode === 'url' ? 'url' : 'text' }));
+      window.sessionStorage.setItem(ANALYSIS_DRAFT_KEY, encodeAnalysisDraft({ title, source, content, focus, urlInput, parsedSourceUrl, inputMode: inputMode === 'url' ? 'url' : 'text' }));
       // A manual login must not resume an earlier one-click RSS selection.
       const newsDraft=decodeNewsSearchDraft(sessionStorage.getItem(NEWS_SEARCH_DRAFT_KEY));
       if(newsDraft?.pending)sessionStorage.setItem(NEWS_SEARCH_DRAFT_KEY,encodeNewsSearchDraft({...newsDraft,pending:null}));
@@ -183,7 +176,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
       setParsedSourceUrl(parsedUrl);
       if (selectedArticle?.provider === 'rss') {
         if (confirmedQuote) {
-          await onSubmit({ title: parsedTitle, source: parsedSource, content: data.content, focus, mode, reportLanguage, reportTone: toneRef.current, sourceUrl: parsedUrl, quote: confirmedQuote });
+          await onSubmit({ title: parsedTitle, source: parsedSource, content: data.content, focus, mode, reportLanguage, sourceUrl: parsedUrl, quote: confirmedQuote });
         } else {
           setManualOpen(true);
         }
@@ -210,7 +203,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
     if (needsConfirmation && status === 'authenticated') requestAnimationFrame(()=>document.getElementById('analysis')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }));
     if (status !== 'authenticated') {
       try {
-        sessionStorage.setItem(ANALYSIS_DRAFT_KEY, encodeAnalysisDraft({ title, source, content, focus, reportTone: toneRef.current, urlInput: article.url, parsedSourceUrl, inputMode: 'url' }));
+        sessionStorage.setItem(ANALYSIS_DRAFT_KEY, encodeAnalysisDraft({ title, source, content, focus, urlInput: article.url, parsedSourceUrl, inputMode: 'url' }));
         router.push('/login?callbackUrl=/');
       } catch { setDraftNotice('storageError'); }
       return;
@@ -232,7 +225,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
     if (shortage) { offerCreditRecharge(); return; }
     if (!analysisQuote || !canAnalyze) return;
     try { window.sessionStorage.removeItem(ANALYSIS_DRAFT_KEY); } catch {}
-    onSubmit({ title, source, content, focus, mode, reportLanguage, reportTone: toneRef.current, quote: analysisQuote, ...(parsedSourceUrl ? { sourceUrl: parsedSourceUrl } : {}) });
+    onSubmit({ title, source, content, focus, mode, reportLanguage, quote: analysisQuote, ...(parsedSourceUrl ? { sourceUrl: parsedSourceUrl } : {}) });
   };
 
   const isFormValid = content.trim().length >= 50;
@@ -252,15 +245,6 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
 
   return (
     <>
-    <div className="mb-3 flex flex-wrap items-center gap-2">
-      <label htmlFor="report-tone" className="ui-label ui-field-label">{toneCopy.label}</label>
-      <Select id="report-tone" className="w-auto" value={reportTone} disabled={isLoading || isParsing} onChange={event => {
-        toneRef.current = normalizeReportTone(event.target.value);
-        setReportTone(toneRef.current);
-      }}>
-        {REPORT_TONES.map((tone, index) => <option key={tone} value={tone}>{toneCopy.options[index]}</option>)}
-      </Select>
-    </div>
     <NewsSearch onSelect={handleNewsSelect} busy={isLoading||isParsing} canAnalyze={canAnalyze || shortage} analysisQuote={analysisQuote} onOpenManual={()=>{setManualOpen(true);requestAnimationFrame(()=>{contentRef.current?.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});contentRef.current?.focus({preventScroll:true})})}}/>
     <details id="analysis" className="news-analysis-disclosure scroll-mt-24" open={manualOpen} onToggle={event=>setManualOpen(event.currentTarget.open)}><summary>{language.startsWith('zh')?'分析一篇报道':'Analyze an article'}<ChevronDown size={18} strokeWidth={1.75} aria-hidden="true"/></summary>
     <div className="news-analysis-panel">

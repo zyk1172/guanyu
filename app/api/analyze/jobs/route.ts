@@ -39,7 +39,6 @@ export async function POST(request: Request) {
       focus: body.focus,
       sourceUrl: body.sourceUrl,
       reportLanguage: body.reportLanguage || reportLanguageFromRequest(request),
-      reportTone: body.reportTone,
     }, body.clientRequestId, analysisQuoteSchema.safeParse(body.quote).data ?? null);
   } catch (error) {
     if (error instanceof AppError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });

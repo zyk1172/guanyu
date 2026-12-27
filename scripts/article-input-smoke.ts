@@ -124,10 +124,16 @@ async function main() {
     await prisma.platformModelConfig.update({ where: { id: model.id }, data: { searchMode: 'agent' } });
     rejectTools = true;
     const beforeFallback = calls;
-    const validJob=await createAnalyzeJob(user.id,input);await runAnalyzeJob(validJob.id);
+    await prisma.userSettings.update({ where: { userId: user.id }, data: { defaultReportTone: 'witty' } });
+    const validJob=await createAnalyzeJob(user.id,input);
+    assert.equal(JSON.parse(validJob.inputJson).reportTone, 'witty');
+    await prisma.userSettings.update({ where: { userId: user.id }, data: { defaultReportTone: 'sharp' } });
+    await runAnalyzeJob(validJob.id);
     assert.equal(calls - beforeFallback, 2, 'tool rejection falls back to a plain report in the same job');
     await prisma.platformModelConfig.update({ where: { id: model.id }, data: { searchMode: 'none' } });
     const complete=await prisma.auditJob.findUniqueOrThrow({where:{id:validJob.id}});assert.equal(complete.status,'completed');assert.ok(complete.auditId);
+    const savedReport = await prisma.audit.findUniqueOrThrow({ where: { id: complete.auditId! }, select: { auditResultJson: true } });
+    assert.equal(JSON.parse(savedReport.auditResultJson).generationMeta.reportTone, 'witty');
     const completedCalls=calls;await runAnalyzeJob(validJob.id);assert.equal(calls,completedCalls);assert.equal(await balance(),9400);assert.equal(await audits(),2);
     rejectCredentials = true;
     const unauthorized = await createAnalyzeJob(user.id,input);

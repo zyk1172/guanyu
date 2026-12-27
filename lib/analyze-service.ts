@@ -576,7 +576,7 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
     const userReasoningDepth = normalizeThinkingDepthCore(userSettings?.defaultReasoningDepth);
     const actualAnalysisMode = 'deep' as AnalysisMode;
     const actualReportLanguage = normalizeReportLanguage(reportLanguage || userSettings?.defaultReportLanguage);
-    const actualReportTone = normalizeReportTone(body.reportTone);
+    const actualReportTone = normalizeReportTone(isInternalRequest ? body.reportTone : userSettings?.defaultReportTone);
     const actualIsPublic = userSettings?.defaultIsPublic !== undefined ? userSettings.defaultIsPublic : false;
     let selectedPlatformSnapshot: PlatformModelSnapshot | null = null;
     let modelConfig: { apiKey: string; modelName: string; baseURL: string; provider: PlatformModelSnapshot['provider'] };

@@ -135,6 +135,7 @@ model UserSettings {
   enableSerperSearch           Boolean  @default(false)
   serperApiKeyEncrypted        String?
   defaultAudienceTheme         String   @default("youth") // teen, youth, mature, senior
+  defaultReportTone            String   @default("professional")
   defaultReportLanguage        String   @default("zh-CN") // zh-CN, en-US
   defaultReasoningDepth        String   @default("medium") // none, low, medium, high, extreme
   defaultIsPublic              Boolean  @default(false)

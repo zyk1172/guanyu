@@ -1,3 +1,4 @@
+import { normalizeReportTone } from '@/lib/report-tone';
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getSuperAdminStatus } from '@/lib/admin';
@@ -190,6 +191,7 @@ export async function PATCH(request: Request) {
       enableSerperSearch,
       serperApiKey,
       defaultReasoningDepth,
+      defaultReportTone,
       defaultReportLanguage,
       defaultIsPublic,
       defaultEnableCharts,
@@ -197,6 +199,7 @@ export async function PATCH(request: Request) {
       defaultPlatformModelConfigId,
       rssFeedConfig,
     } = body;
+    const safeReportTone = defaultReportTone === undefined ? undefined : normalizeReportTone(defaultReportTone);
     const safeReasoningDepth = normalizeThinkingDepth(defaultReasoningDepth);
     const safeReportLanguage = VALID_REPORT_LANGUAGES.has(defaultReportLanguage) ? defaultReportLanguage : 'zh-CN';
     const requestedPlatformModelId = String(defaultPlatformModelConfigId || '').trim().slice(0, 120);
@@ -317,6 +320,7 @@ export async function PATCH(request: Request) {
         ...serperApiKeyUpdate,
         ...(canUseOwnApi && hasRssConfigUpdate ? { rssFeedUrlsJson: JSON.stringify(normalizedRssFeedConfig) } : {}),
         defaultReasoningDepth: safeReasoningDepth,
+        defaultReportTone: safeReportTone,
         defaultReportLanguage: safeReportLanguage,
         defaultIsPublic,
         defaultEnableCharts,
@@ -337,6 +341,7 @@ export async function PATCH(request: Request) {
         enableSerperSearch: canUseOwnApi ? Boolean(enableSerperSearch) : false,
         serperApiKeyEncrypted: canUseOwnApi && trimmedSerperApiKey ? encryptSecret(trimmedSerperApiKey) : null,
         defaultReasoningDepth: safeReasoningDepth,
+        defaultReportTone: safeReportTone,
         defaultReportLanguage: safeReportLanguage,
         defaultIsPublic: defaultIsPublic !== undefined ? defaultIsPublic : false,
         defaultEnableCharts: defaultEnableCharts !== undefined ? defaultEnableCharts : true,
