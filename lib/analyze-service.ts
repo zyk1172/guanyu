@@ -13,6 +13,7 @@ import { decryptSecret } from '@/lib/secret';
 import { chooseModelConfig, personalModelFingerprint } from '@/lib/model-config';
 import { ensureRuntimeSchema } from '@/lib/db-bootstrap';
 import { buildUsagePlan, commitUsageWithResult, getOrCreateAppSetting, refundAnalysisUsage, reserveAnalysisUsage } from '@/lib/billing';
+import { normalizeReportTone } from '@/lib/report-tone';
 import { normalizeReportLanguage } from '@/lib/types';
 import { getAnalysisTimeoutMs, getModelOutputTokenBudget, normalizeThinkingDepthCore } from '@/lib/reasoning-depth-core.mjs';
 import { formatUnconfirmedItem } from '@/lib/report-display-core.mjs';
@@ -575,6 +576,7 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
     const userReasoningDepth = normalizeThinkingDepthCore(userSettings?.defaultReasoningDepth);
     const actualAnalysisMode = 'deep' as AnalysisMode;
     const actualReportLanguage = normalizeReportLanguage(reportLanguage || userSettings?.defaultReportLanguage);
+    const actualReportTone = normalizeReportTone(body.reportTone);
     const actualIsPublic = userSettings?.defaultIsPublic !== undefined ? userSettings.defaultIsPublic : false;
     let selectedPlatformSnapshot: PlatformModelSnapshot | null = null;
     let modelConfig: { apiKey: string; modelName: string; baseURL: string; provider: PlatformModelSnapshot['provider'] };
@@ -689,6 +691,7 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
       mode: actualAnalysisMode,
       reasoningDepth: actualReasoningDepth,
       reportLanguage: actualReportLanguage,
+      reportTone: actualReportTone,
       webSearchContext,
       sourceUrl: sourceContentIsWeb ? String(sourceUrl).trim().slice(0, 2048) : undefined,
     };
@@ -859,6 +862,7 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
       modelMultiplier: selectedPlatformSnapshot ? selectedPlatformSnapshot.multiplierBps / 100 : null,
       modelConfigVersion: selectedPlatformSnapshot?.configVersion || null,
       reportLanguage: actualReportLanguage,
+      reportTone: actualReportTone,
       reasoningDepth: actualReasoningDepth,
       outputTokenBudget,
       tokenBudgetApplied: llmResult.usedTokenBudget,

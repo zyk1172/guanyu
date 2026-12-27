@@ -1,3 +1,4 @@
+import { authenticateNewsPush, loadPublicNewsPush, mergePublicNewsPush, storeNewsPush } from '../lib/news-push';
 import { archiveNews, searchArchive } from '../lib/home-news-history';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -136,6 +137,35 @@ async function main(){
   assert.equal((await readHomeSnapshot(leaseKey))?.data.fetchedAt, new Date(previousHour).toISOString());
   await assert.rejects(refreshHomeSnapshot(leaseKey, contexts[0].sources, 'zh-CN', async () => snapshot), FeedRefreshingError);
   assert.equal(await prisma.audit.count({where:{userId:{in:users}}}),0);assert.equal(await prisma.pointTransaction.count({where:{userId:{in:users}}}),0);
+  const museToken = process.env.GUANYU_NEWS_PUSH_MUSE_TOKEN;
+  const museHosts = process.env.GUANYU_NEWS_PUSH_MUSE_HOSTS;
+  try {
+   const token = crypto.randomUUID();
+   process.env.GUANYU_NEWS_PUSH_MUSE_TOKEN = token;
+   process.env.GUANYU_NEWS_PUSH_MUSE_HOSTS = 'news.example';
+   assert.throws(() => authenticateNewsPush('muse', 'Bearer invalid'));
+   const authorized = authenticateNewsPush('muse', 'Bearer ' + token);
+   const event = {
+    eventId: suffix, publisher: 'Fixture Publisher', title: 'Fixture pushed article ' + suffix,
+    url: 'https://news.example/push/' + suffix + '?utm_source=muse',
+    language: 'zh-CN', publishedAt: new Date().toISOString(),
+   };
+   keys.push('news-push:muse:' + crypto.createHash('sha256').update(suffix).digest('hex'));
+   assert.equal(await storeNewsPush(authorized.provider, authorized.hosts, event), true);
+   assert.equal(await storeNewsPush(authorized.provider, authorized.hosts, event), false);
+   const pushed = await loadPublicNewsPush('zh-CN');
+   assert.ok(pushed.revision);
+   const headline = pushed.headlines.find(item => item.title === event.title)!;
+   assert.ok(headline);
+   assert.equal(headline.url, 'https://news.example/push/' + suffix);
+   assert.ok(!(await loadPublicNewsPush('en-US')).headlines.some(item => item.title === event.title));
+   assert.equal(mergePublicNewsPush({ ...snapshot, headlines: [headline] }, pushed).headlines.filter(item => item.url === headline.url).length, 1);
+  } finally {
+   if (museToken === undefined) delete process.env.GUANYU_NEWS_PUSH_MUSE_TOKEN;
+   else process.env.GUANYU_NEWS_PUSH_MUSE_TOKEN = museToken;
+   if (museHosts === undefined) delete process.env.GUANYU_NEWS_PUSH_MUSE_HOSTS;
+   else process.env.GUANYU_NEWS_PUSH_MUSE_HOSTS = museHosts;
+  }
   console.log('Home news smoke passed: personal-source isolation, anonymous scope, locale-safe catalog, conditional reads, hourly freshness and stale-on-error retention, concurrent refresh and superseded lease protection, future dates, signed image boundary and no model/report/credit side effects.');
  }finally{await prisma.newsHeadlineHistory.deleteMany({where:{headline:{contains:suffix}}});await prisma.newsSearchCache.deleteMany({where:{cacheKey:{in:keys}}});await prisma.user.deleteMany({where:{id:{in:users}}});await prisma.$disconnect()}
 }

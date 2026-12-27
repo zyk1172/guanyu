@@ -1,6 +1,7 @@
 'use client';
 
 import { offerCreditRecharge } from '../components/CreditRechargeGuide';
+import type { ReportTone } from '@/lib/report-tone';
 import type { AnalysisQuote } from '@/lib/analysis-quote';
 import HomeReportLists from '@/components/HomeReportLists';
 import SiteFooter from '@/components/SiteFooter';
@@ -27,6 +28,7 @@ interface AuditSubmitData {
   focus: string;
   mode: AnalysisMode;
   reportLanguage: ReportLanguage;
+  reportTone: ReportTone;
   sourceUrl?: string;
   quote: AnalysisQuote;
 }

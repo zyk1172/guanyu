@@ -34,6 +34,7 @@ export interface RssHeadline {
   url: string;
   publishedAt: string;
   summary?: string;
+  originalPublisherUrl?: string;
   imageUrl?: string;
   imageWidth?: number;
   imageHeight?: number;

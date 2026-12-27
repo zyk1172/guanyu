@@ -193,7 +193,7 @@ async function main() {
     } finally {
       if (originalHosts === undefined) delete process.env.GUANYU_ARTICLE_CRAWL_HOSTS;
       else process.env.GUANYU_ARTICLE_CRAWL_HOSTS = originalHosts;
-      await prisma.newsSearchCache.deleteMany({ where: { cacheKey: { in: [cache, slot] } } });
+      await prisma.newsSearchCache.deleteMany({ where: { cacheKey: { in: [cache, slot, 'article-crawl:host:' + privacyHmacHash(host)] } } });
     }
     process.env.WEB_RESEARCH_SEARXNG_URL = baseUrl;
     process.env.WEB_RESEARCH_ALLOW_PRIVATE_SEARXNG = 'true';

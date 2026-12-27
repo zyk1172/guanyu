@@ -8,6 +8,7 @@ import { releaseAnalyzeJobAdmission, reserveAnalyzeJobAdmission } from '@/lib/ra
 import { analyzeForUser } from '@/lib/analyze-service';
 import { dispatchQueuedEmails, queueReportCompleted } from '@/lib/email';
 import { Prisma } from '@/lib/generated/prisma/client';
+import { normalizeReportTone, type ReportTone } from '@/lib/report-tone';
 import { normalizeReportLanguage, type ReportLanguage } from '@/lib/types';
 import { buildUsagePlan, getUsageSource } from '@/lib/billing';
 import { operationCostCents } from '@/lib/platform-model-core.mjs';
@@ -25,6 +26,7 @@ export type AnalyzeJobInput = {
   content: string;
   focus?: string;
   reportLanguage?: ReportLanguage;
+  reportTone?: ReportTone;
   sourceUrl?: string;
 };
 
@@ -47,6 +49,7 @@ export function normalizeAnalyzeJobInput(input: Partial<AnalyzeJobInput>) {
     content: (extracted?.content || body).trim().slice(0, MAX_NEWS_CONTENT_LENGTH),
     focus: String(input.focus || '').trim().slice(0, 1000),
     sourceUrl: normalizeSourceUrl(input.sourceUrl) || normalizeSourceUrl(extracted?.url),
+    reportTone: normalizeReportTone(input.reportTone),
     ...(typeof input.reportLanguage === 'string'
       ? { reportLanguage: normalizeReportLanguage(input.reportLanguage) }
       : {}),

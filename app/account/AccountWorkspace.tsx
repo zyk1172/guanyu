@@ -696,6 +696,7 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
                   <ButtonLink href="/admin/audits">{t('admin.manageReports', '管理全站报告')}</ButtonLink>
                   <ButtonLink href="/admin/mail">{t('admin.emailRecords', '邮件记录')}</ButtonLink>
                   <ButtonLink href="/admin/models">{language.startsWith('zh') ? '平台模型' : 'Platform models'}</ButtonLink>
+                  <ButtonLink href="/admin/news-sources">{language.startsWith('zh') ? '新闻源状态' : 'News source health'}</ButtonLink>
                   <ButtonLink href="/admin/search">{language.startsWith('zh') ? '搜索设置' : 'Search settings'}</ButtonLink>
                   <ButtonLink href="/admin/traffic">{language.startsWith('zh') ? '访问统计' : 'Traffic'}</ButtonLink>
                 </div>

@@ -47,7 +47,7 @@ export function homeNewsPayload(snapshot: Snapshot, sources: RssSource[], langua
     const catalogSource = publisherCatalog.get(headline.publisher);
     const publisher = catalogSource ?? (feed && publisherKey(feed.websiteUrl) === headline.publisher ? feed : undefined);
     const publisherName = (language.startsWith('zh') ? publisher?.nameZh : undefined) || publisher?.name
-      || (feed?.region === 'custom' ? headline.publisher : headline.sourceName);
+      || headline.publisherName || (feed?.region === 'custom' ? headline.publisher : headline.sourceName);
     return {
       ...headline,
       publisherName,
@@ -76,21 +76,30 @@ export function homeNewsPayload(snapshot: Snapshot, sources: RssSource[], langua
     ...(stale ? { stale: true } : {}),
   };
 }
+function headlineEditions(language: string) {
+  const feedEdition = newsEdition(language);
+  const english = 'hl=en-US&gl=US&ceid=US:en';
+  const editions = feedEdition === 'en-US' ? [english] : [
+    feedEdition === 'zh-TW' ? 'hl=zh-TW&gl=TW&ceid=TW:zh-Hant' : 'hl=zh-CN&gl=CN&ceid=CN:zh-Hans',
+    english,
+  ];
+  return editions.map(edition => 'https://news.google.com/rss?' + edition);
+}
+
+async function loadLiveHeadlineIndexes(language: string, readFeed = fetchFeedXml) {
+  const results = await Promise.allSettled(headlineEditions(language).map(readFeed));
+  return results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+}
+
 export async function loadHomeSnapshot(sources: RssSource[], language: string, options?: {
   readFeed?: typeof fetchFeedXml;
   feeds?: () => Promise<{headlines:RssHeadline[];sourceErrors:Snapshot['sourceErrors'];fetchedAt:string}>;
   index?: () => Promise<string|string[]>;
 }): Promise<Snapshot> {
-  const feedEdition = newsEdition(language);
-  const englishIndex = 'hl=en-US&gl=US&ceid=US:en';
-  const indexes = feedEdition === 'en-US' ? [englishIndex] : [
-    feedEdition === 'zh-TW' ? 'hl=zh-TW&gl=TW&ceid=TW:zh-Hant' : 'hl=zh-CN&gl=CN&ceid=CN:zh-Hans',
-    englishIndex,
-  ];
   const readFeed = options?.readFeed ?? getCachedFeedXml;
   const [feeds,indexed] = await Promise.allSettled([
-    options?.feeds ? options.feeds() : loadRssSources(sources, readFeed),
-    options?.index ? options.index() : Promise.allSettled(indexes.map(edition => readFeed(`https://news.google.com/rss?${edition}`))).then(results => results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])),
+    options?.feeds ? options.feeds() : loadRssSources(sources, options?.readFeed),
+    options?.index ? options.index() : loadLiveHeadlineIndexes(language, readFeed),
   ]);
   if (feeds.status !== 'fulfilled' || !feeds.value.headlines.length) throw new Error('RSS 新闻暂时无法读取，请稍后刷新。');
   const ranks = new Map<string,number>();
@@ -99,7 +108,10 @@ export async function loadHomeSnapshot(sources: RssSource[], language: string, o
     const feedRank = ranks.get(source.id) || 0;ranks.set(source.id,feedRank+1);
     // Count the article publisher, including when a custom feed is hosted by
     // an aggregator or a feed proxy rather than by the publisher itself.
-    return [{...item,feedRank,publisher:publisherKey(item.url)}];
+    return [{
+      ...item, feedRank, publisher: publisherKey(item.url),
+      ...(item.originalPublisherUrl ? { originalPublisher: publisherKey(item.originalPublisherUrl) } : {}),
+    }];
   });
   const populated = new Set(headlines.map(item => item.sourceId));
   const errors = new Map(feeds.value.sourceErrors.map(error => [error.sourceId, error]));
@@ -138,7 +150,7 @@ export async function readHomeSnapshot(key: string) {
 }
 
 export async function loadLocalHomeSnapshot(sources: RssSource[], language: string, previous?: Snapshot) {
-  const snapshot = await loadHomeSnapshot(sources, language, { readFeed: fetchFeedXml });
+  const snapshot = await loadHomeSnapshot(sources, language, { index: () => loadLiveHeadlineIndexes(language) });
   await archiveNews(sources, snapshot, previous);
   return keepUnavailableSources(snapshot, previous);
 }

@@ -1,4 +1,6 @@
 import * as cheerio from 'cheerio';
+import { Readability } from '@mozilla/readability';
+import { JSDOM } from 'jsdom';
 import type { AnyNode } from 'domhandler';
 import { extractPublishedDate, normalizeDate } from './publishedDate.mjs';
 import { assertPublicOutboundUrl, safeOutboundRequest } from './safe-outbound';
@@ -7,6 +9,12 @@ import { newsImageUrl } from './news-image-core.mjs';
 
 const MAX_RESPONSE_BYTES = 2_500_000;
 const MAX_REDIRECTS = 4;
+
+export class ArticleHttpError extends Error {
+  constructor(readonly status: number, readonly retryAfter: string | null) {
+    super('请求失败 (状态码 ' + status + ')。');
+  }
+}
 
 export interface ParseResult {
   title: string;
@@ -282,7 +290,7 @@ async function fetchHtmlWithRedirects(initialUrl: string, options?: ArticleFetch
     }
 
     if (response.status < 200 || response.status >= 300) {
-      throw new Error(`请求失败 (状态码 ${response.status})。`);
+      throw new ArticleHttpError(response.status, response.headers.get('retry-after'));
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -493,6 +501,8 @@ export function parseArticleHtml(html: string, url: string): ParseResult {
   }
 
   $(REMOVE_SELECTORS).remove();
+  $('[hidden], [aria-hidden="true"], [style]').filter((_, node) => $(node).is('[hidden], [aria-hidden="true"]')
+    || /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test($(node).attr('style') || '')).remove();
 
   const title = cleanTitle(metadata.title
     || $('meta[property="og:title"]').attr('content')
@@ -512,8 +522,22 @@ export function parseArticleHtml(html: string, url: string): ParseResult {
 
   // Require visible article text. JSON-LD alone is not proof that the article
   // body was available, especially on subscription or client-rendered pages.
-  const content = extractBestArticleText($, title, url).slice(0, 15_000);
-  assertArticleText(content, pageTitle || title);
+  let content: string;
+  try {
+    content = extractBestArticleText($, title, url).slice(0, 15_000);
+    assertArticleText(content, pageTitle || title);
+  } catch (error) {
+    if (!(error instanceof ArticleInputError) || error.code !== 'ARTICLE_BODY_MISSING' || accessNotice) throw error;
+    // Use the already-cleaned DOM so scripts and structured-only article bodies stay excluded.
+    const dom = new JSDOM($.html(), { url });
+    try {
+      const article = new Readability(dom.window.document, { maxElemsToParse: 20_000 }).parse();
+      content = normalizeExtractedText(article?.textContent || '').slice(0, 15_000);
+      assertArticleText(content, pageTitle || title);
+    } finally {
+      dom.window.close();
+    }
+  }
   if (accessNotice && /subscribe|subscription|sign in|log in|subscriber|订阅|登录|登入/i.test(accessNotice)
     && (content.length < 300 || metadata.structuredBody.length > content.length * 1.5)) {
     throw new ArticleInputError('ARTICLE_ACCESS_BLOCKED');

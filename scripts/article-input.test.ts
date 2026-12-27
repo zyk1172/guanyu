@@ -96,3 +96,14 @@ test('normal and compact prompts both require input validation and prohibit fill
     assert.ok(prompt.user.includes('[L1]'));
   }
 });
+
+test('each report tone is preserved in both generation prompts with unchanged evidence instructions', () => {
+  const material = { title: 'Library trial', source: 'Library', content: body, mode: 'deep', reasoningDepth: 'medium', reportLanguage: 'en-US' } as const;
+  for (const [reportTone, style] of [['professional', '专业文风'], ['witty', '贴切比喻'], ['sharp', '话术漏洞']] as const) {
+    const input = { ...material, reportTone };
+    for (const prompt of [buildPrompt(input), buildCompactFallbackPrompt(input)]) {
+      assert.ok(prompt.user.includes(style));
+      assert.ok(prompt.user.includes('归属和不确定性'));
+    }
+  }
+});

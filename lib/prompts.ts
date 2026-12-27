@@ -1,4 +1,5 @@
 import { AnalysisMode, ReportLanguage, normalizeReportLanguage } from './types';
+import { reportToneInstruction, type ReportTone } from './report-tone';
 import { buildReportLanguageSystemGuard, getReportLanguageRule } from './report-language-core.mjs';
 import { getReasoningDepthInstruction } from './reasoning-depth-core.mjs';
 import { numberSourceLines } from './source-content-cleanup.mjs';
@@ -267,6 +268,7 @@ export function buildPrompt(newsInfo: {
   mode: AnalysisMode;
   reasoningDepth: string;
   reportLanguage: ReportLanguage;
+  reportTone?: ReportTone;
   webSearchContext?: string;
   sourceUrl?: string;
 }): { system: string; user: string } {
@@ -289,6 +291,7 @@ export function buildPrompt(newsInfo: {
 【大模型思考强度/reasoningDepth】${newsInfo.reasoningDepth}
 【思考强度执行要求】${getReasoningDepthInstruction(newsInfo.reasoningDepth, reportLanguage)}
 ${reportLanguageInstruction(reportLanguage)}
+${reportToneInstruction(newsInfo.reportTone)}
 【联网核验状态】${webSearchStatus}
 ${newsInfo.focus ? `【用户关注点】${newsInfo.focus}` : '【用户关注点】无'}
 ${cleanupInstruction}
@@ -316,6 +319,7 @@ export function buildCompactFallbackPrompt(newsInfo: {
   mode: AnalysisMode;
   reasoningDepth: string;
   reportLanguage: ReportLanguage;
+  reportTone?: ReportTone;
   webSearchContext?: string;
   sourceUrl?: string;
 }) {

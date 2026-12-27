@@ -35,7 +35,7 @@ export function adoptSharedNews(
   if (current && current.data.cacheKey === data.cacheKey) {
     const currentVersion = current.data.sharedVersion ?? '';
     const nextVersion = data.sharedVersion ?? '';
-    if (nextVersion < currentVersion || (current.manual && nextVersion === currentVersion)) {
+    if (nextVersion < currentVersion || (current.manual && nextVersion === currentVersion && current.data.pushRevision === data.pushRevision)) {
       return { ...current, etag };
     }
   }

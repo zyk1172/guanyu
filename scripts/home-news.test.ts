@@ -172,3 +172,17 @@ test('manual news survives shared reads until a newer server version or source c
  const differentSources = { ...original, cacheKey: 'sources-b' };
  assert.equal(adoptSharedNews(local, differentSources, null).data, differentSources);
 });
+
+test('independent coverage ranks ahead of a newer index-only report, and syndicated copies count once', () => {
+  const story = '城市图书馆试行延长开放时间 三个月后公布评估';
+  const a = item(story, 'one.example', 12);
+  const b = item(story, 'two.example', 12);
+  const breaking = item('火山喷发导致多地航班停飞', 'three.example');
+  const index = [{ title: breaking.title, url: 'https://news.google.com/rss/articles/fixture', publishedAt: breaking.publishedAt, rank: 0 }];
+  const ranked = rankHomeNews([a, b, breaking], index, { now });
+  assert.equal(ranked[0].sourceCount, 2);
+  assert.equal(ranked[1].index?.url, index[0].url);
+  const copies = rankHomeNews([{ ...a, originalPublisher: 'wire.example' }, { ...b, originalPublisher: 'wire.example' }], [], { now });
+  assert.equal(copies[0].sourceCount, 1);
+  assert.equal(copies[0].isHot, false);
+});

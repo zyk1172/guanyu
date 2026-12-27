@@ -28,3 +28,8 @@ test('valid long material survives JSON escaping across login', () => {
   const escaped = { ...draft, content: '\n"\\'.repeat(10000) };
   assert.deepEqual(decodeAnalysisDraft(encodeAnalysisDraft(escaped, now), now), escaped);
 });
+
+test('authentication hand-off preserves the selected report tone', () => {
+  const now = Date.now();
+  assert.equal(decodeAnalysisDraft(encodeAnalysisDraft({ ...draft, reportTone: 'sharp' }, now), now)?.reportTone, 'sharp');
+});

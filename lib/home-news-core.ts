@@ -112,7 +112,7 @@ export function rankHomeNews(headlines: HomeHeadline[], index: NewsHeadlineIndex
   }
   const scored = groups.map(reports => {
     const recent = reports.filter(report => timestamp(report.publishedAt, now) && now - timestamp(report.publishedAt, now) <= 48 * HOUR);
-    const sourceCount = new Set(recent.map(report => report.publisher)).size;
+    const sourceCount = new Set(recent.map(report => report.originalPublisher || report.publisher)).size;
     const latestTime = Math.max(...reports.map(report => timestamp(report.publishedAt, now)));
     const headlineIndex = index.find(entry => timestamp(entry.publishedAt, now) && now - timestamp(entry.publishedAt, now) <= 24 * HOUR && recent.some(report => topicMatch(profile(report),profile(entry))));
     const primaryScore = (report: HomeHeadline) => (language.startsWith('zh') && /[\p{Script=Han}]/u.test(report.title) ? 4 : 0) + (report.imageUrl ? 1 : 0) + 1 / (report.feedRank + 1);
@@ -126,5 +126,11 @@ export function rankHomeNews(headlines: HomeHeadline[], index: NewsHeadlineIndex
     };
     return { story, score, latestTime };
   });
-  return scored.sort((a, b) => Number(b.story.isHot) - Number(a.story.isHot) || (a.story.isHot ? b.score - a.score : b.latestTime - a.latestTime) || a.story.id.localeCompare(b.story.id)).map(item => item.story).slice(0, 80);
+  return scored.sort((a, b) => {
+    if (a.story.isHot !== b.story.isHot) return Number(b.story.isHot) - Number(a.story.isHot);
+    const order = a.story.isHot
+      ? Number(b.story.sourceCount >= 2) - Number(a.story.sourceCount >= 2) || b.score - a.score
+      : b.latestTime - a.latestTime;
+    return order || a.story.id.localeCompare(b.story.id);
+  }).slice(0, 80).map(item => item.story);
 }
