@@ -95,10 +95,11 @@ export async function loadHomeSnapshot(sources: RssSource[], language: string, o
   readFeed?: typeof fetchFeedXml;
   feeds?: () => Promise<{headlines:RssHeadline[];sourceErrors:Snapshot['sourceErrors'];fetchedAt:string}>;
   index?: () => Promise<string|string[]>;
+  force?: boolean;
 }): Promise<Snapshot> {
   const readFeed = options?.readFeed ?? getCachedFeedXml;
   const [feeds,indexed] = await Promise.allSettled([
-    options?.feeds ? options.feeds() : loadRssSources(sources, options?.readFeed),
+    options?.feeds ? options.feeds() : loadRssSources(sources, options?.readFeed, options?.force),
     options?.index ? options.index() : loadLiveHeadlineIndexes(language, readFeed),
   ]);
   if (feeds.status !== 'fulfilled' || !feeds.value.headlines.length) throw new Error('RSS 新闻暂时无法读取，请稍后刷新。');
@@ -150,7 +151,7 @@ export async function readHomeSnapshot(key: string) {
 }
 
 export async function loadLocalHomeSnapshot(sources: RssSource[], language: string, previous?: Snapshot) {
-  const snapshot = await loadHomeSnapshot(sources, language, { index: () => loadLiveHeadlineIndexes(language) });
+  const snapshot = await loadHomeSnapshot(sources, language, { force: true, index: () => loadLiveHeadlineIndexes(language) });
   await archiveNews(sources, snapshot, previous);
   return keepUnavailableSources(snapshot, previous);
 }

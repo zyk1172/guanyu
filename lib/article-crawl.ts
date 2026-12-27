@@ -32,7 +32,13 @@ function hostLimits(host: string) {
 }
 
 function matchesPrefix(path: string, prefix: string) {
-  return prefix.endsWith('/') ? path.startsWith(prefix) : path === prefix || path.startsWith(prefix + '/');
+  try {
+    const decoded = decodeURIComponent(path);
+    if (decoded.includes('\\') || decoded.split('/').some(segment => segment === '..' || segment === '.')) return false;
+    return prefix.endsWith('/') ? decoded.startsWith(prefix) : decoded === prefix || decoded.startsWith(prefix + '/');
+  } catch {
+    return false;
+  }
 }
 
 export function articleCrawlerEnabled() {

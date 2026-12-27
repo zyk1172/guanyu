@@ -104,7 +104,7 @@ export async function storeNewsPush(provider: Provider, hosts: Set<string>, body
 }
 
 export async function loadPublicNewsPush(language: string) {
-  const batches = await Promise.all((Object.keys(providers) as Provider[]).map(async provider => {
+  const batches = await Promise.allSettled((Object.keys(providers) as Provider[]).map(async provider => {
     const settings = config(provider);
     if (!settings) return null;
     const id = 'push-' + provider;
@@ -132,7 +132,12 @@ export async function loadPublicNewsPush(language: string) {
   const headlines: HomeHeadline[] = [];
   const revisions: string[] = [];
   let latest = 0;
-  for (const batch of batches) {
+  for (const result of batches) {
+    if (result.status === 'rejected') {
+      console.warn('[news-push] could not read a configured provider');
+      continue;
+    }
+    const batch = result.value;
     if (!batch?.records.length) continue;
     sources.push(batch.source);
     batch.records.forEach((row, feedRank) => {

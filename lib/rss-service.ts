@@ -14,6 +14,7 @@ import {
 } from '@/lib/rss-core.mjs';
 import { assertPublicOutboundUrl, safeOutboundRequest } from '@/lib/safe-outbound';
 import { privacyHmacHash } from '@/lib/privacy-hash';
+import { decodePublisherText } from '@/lib/publisher-text';
 import { XMLValidator } from 'fast-xml-parser';
 
 type RssHeadline = {
@@ -134,7 +135,7 @@ async function requestFeedXml(feedUrl: string, validators?: FeedValidators) {
         throttled || restricted ? retryAfter(response.headers.get('retry-after')) : undefined);
     }
     return {
-      xml: new TextDecoder().decode(response.body),
+      xml: decodePublisherText(response.body, response.headers.get('content-type') || ''),
       validators: {
         url: target.href,
         etag: response.headers.get('etag')?.slice(0, 512),
@@ -248,11 +249,16 @@ function failureCode(error: unknown) {
   return /timeout|timed out|超时|abort/i.test(String(error)) ? 'timeout' : 'network-error';
 }
 
-async function syncFeed(source: RssSource, key: string) {
+async function syncFeed(source: RssSource, key: string, force: boolean) {
   const cached = await prisma.newsSearchCache.findUnique({ where: { cacheKey: key } });
   const previous = cached && cached.expiresAt.getTime() > Date.now() ? decodeFeedState(cached.resultJson) : {};
-  if (previous.retryAt && previous.retryAt > Date.now()) {
+  const now = Date.now();
+  if (previous.retryAt && previous.retryAt > now) {
     throw new FeedFailure('新闻源处于暂停期。', previous.failure || 'rate-limited', previous.retryAt);
+  }
+  if (!force && previous.checkedAt && now - Date.parse(previous.checkedAt) < CACHE_TTL_MS) {
+    if (previous.failure) throw new FeedFailure('新闻源暂时无法读取。', previous.failure);
+    if (previous.headlines?.length) return previous.headlines;
   }
   const save = async (state: FeedState) => {
     const data = {
@@ -285,11 +291,11 @@ async function syncFeed(source: RssSource, key: string) {
   }
 }
 
-function syncConfiguredFeed(source: RssSource) {
+function syncConfiguredFeed(source: RssSource, force: boolean) {
   const key = sourceHealthKey(source);
   const pending = sourceSync.get(key);
   if (pending) return pending;
-  const sync = syncFeed(source, key).finally(() => sourceSync.delete(key));
+  const sync = syncFeed(source, key, force).finally(() => sourceSync.delete(key));
   sourceSync.set(key, sync);
   return sync;
 }
@@ -312,10 +318,10 @@ export async function getRssHealth(sources: RssSource[]) {
   });
 }
 
-export async function loadRssSources(sources: RssSource[], readFeed?: typeof getCachedFeedXml) {
+export async function loadRssSources(sources: RssSource[], readFeed?: typeof getCachedFeedXml, force = false) {
     const settled = await Promise.allSettled(sources.map(async source => readFeed
       ? parseRssXml(await readFeed(source.feedUrl), source) as RssHeadline[]
-      : syncConfiguredFeed(source),
+      : syncConfiguredFeed(source, force),
     ));
     const sourceErrors: Array<{ sourceId: string; message: string }> = [];
     const headlines = settled.flatMap((result, index) => {

@@ -5,6 +5,7 @@ import type { AnyNode } from 'domhandler';
 import { extractPublishedDate, normalizeDate } from './publishedDate.mjs';
 import { assertPublicOutboundUrl, safeOutboundRequest } from './safe-outbound';
 import { ArticleInputError, assertArticleText } from './article-input';
+import { decodePublisherText } from './publisher-text';
 import { newsImageUrl } from './news-image-core.mjs';
 
 const MAX_RESPONSE_BYTES = 2_500_000;
@@ -247,20 +248,6 @@ async function assertPublicHttpUrl(input: string): Promise<URL> {
   }
 }
 
-function charsetFromContentType(contentType: string) {
-  const match = contentType.match(/charset=([^;\s]+)/i);
-  return match?.[1]?.replace(/["']/g, '').toLowerCase() || 'utf-8';
-}
-
-function decodeHtmlBuffer(buffer: ArrayBuffer | Uint8Array, contentType: string) {
-  const charset = charsetFromContentType(contentType);
-  try {
-    return new TextDecoder(charset).decode(buffer);
-  } catch {
-    return new TextDecoder('utf-8').decode(buffer);
-  }
-}
-
 type ArticleFetchOptions = { userAgent: string; timeoutMs: number; permits: (url: URL) => boolean };
 
 async function fetchHtmlWithRedirects(initialUrl: string, options?: ArticleFetchOptions): Promise<FetchedHtml> {
@@ -304,7 +291,7 @@ async function fetchHtmlWithRedirects(initialUrl: string, options?: ArticleFetch
     }
 
     return {
-      html: decodeHtmlBuffer(response.body, contentType),
+      html: decodePublisherText(response.body, contentType),
       finalUrl: currentUrl.href,
     };
   }
