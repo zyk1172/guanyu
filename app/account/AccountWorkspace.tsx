@@ -19,6 +19,7 @@ import {
   normalizeReportLanguage,
   normalizeThinkingDepthValue,
 } from '@/lib/types';
+import { normalizeReportTone, REPORT_TONES, reportToneLabels, type ReportTone } from '@/lib/report-tone';
 import { getWorkspaceCopy } from '@/lib/workspace-copy';
 import {
   CheckCircle2,
@@ -145,6 +146,8 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
   const [enableSerperSearch, setEnableSerperSearch] = useState(false);
   const [serperApiKey, setSerperApiKey] = useState('');
   const [hasSerperApiKey, setHasSerperApiKey] = useState(false);
+  const [reportTone, setReportTone] = useState<ReportTone>('professional');
+  const toneCopy = reportToneLabels(language);
   const [reasoningDepth, setReasoningDepth] = useState('medium');
   const reportLanguage = normalizeReportLanguage(language);
   const [isPublic, setIsPublic] = useState(false);
@@ -215,6 +218,7 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
             setEnableSerperSearch(Boolean(data.enableSerperSearch));
             setHasSerperApiKey(Boolean(data.hasSerperApiKey));
             setReasoningDepth(normalizeThinkingDepthValue(data.defaultReasoningDepth));
+            setReportTone(normalizeReportTone(data.defaultReportTone));
             setIsPublic(data.defaultIsPublic);
             setEnableCharts(data.defaultEnableCharts);
             setAccountCreatedAt(data.account?.createdAt || null);
@@ -258,6 +262,7 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
           enableSerperSearch,
           serperApiKey: serperApiKey.trim(),
           defaultReasoningDepth: reasoningDepth,
+          defaultReportTone: reportTone,
           defaultReportLanguage: reportLanguage,
           defaultIsPublic: isPublic,
           defaultEnableCharts: enableCharts,
@@ -696,6 +701,7 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
                   <ButtonLink href="/admin/audits">{t('admin.manageReports', '管理全站报告')}</ButtonLink>
                   <ButtonLink href="/admin/mail">{t('admin.emailRecords', '邮件记录')}</ButtonLink>
                   <ButtonLink href="/admin/models">{language.startsWith('zh') ? '平台模型' : 'Platform models'}</ButtonLink>
+                  <ButtonLink href="/admin/news-sources">{language.startsWith('zh') ? '新闻源状态' : 'News source health'}</ButtonLink>
                   <ButtonLink href="/admin/search">{language.startsWith('zh') ? '搜索设置' : 'Search settings'}</ButtonLink>
                   <ButtonLink href="/admin/traffic">{language.startsWith('zh') ? '访问统计' : 'Traffic'}</ButtonLink>
                 </div>
@@ -1391,6 +1397,15 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
               <div className="space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2">
                 <p className="text-xs font-semibold text-[var(--color-text)]">{t('report.outputLanguage', '报告输出语言')}</p>
                 <p className="text-xxs leading-relaxed text-[var(--color-text-muted)]">{t('account.reportFollowsInterface', '报告会始终跟随当前界面语言；切换界面语言后，下一份报告和后续追问将自动使用相同语言。')}</p>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="account-report-tone" className="ui-label block text-[var(--color-text-muted)]">
+                  {toneCopy.label}
+                </label>
+                <Select id="account-report-tone" value={reportTone} onChange={event => setReportTone(normalizeReportTone(event.target.value))}>
+                  {REPORT_TONES.map((tone, index) => <option key={tone} value={tone}>{toneCopy.options[index]}</option>)}
+                </Select>
               </div>
 
               <div className="space-y-1">

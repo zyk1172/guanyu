@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import sharp from 'sharp';
+import { decodePublisherText } from '../lib/publisher-text';
 import { parseRssXml } from '../lib/rss-core.mjs';
 import { newsImageUrl } from '../lib/news-image-core.mjs';
 import { parseHeadlineIndex, publisherKey, rankHomeNews } from '../lib/home-news-core';
@@ -171,4 +172,25 @@ test('manual news survives shared reads until a newer server version or source c
  assert.deepEqual(adoptSharedNews(local, next, '"next"'), { data: next, etag: '"next"', manual: false });
  const differentSources = { ...original, cacheKey: 'sources-b' };
  assert.equal(adoptSharedNews(local, differentSources, null).data, differentSources);
+});
+
+test('independent coverage ranks ahead of a newer index-only report, and syndicated copies count once', () => {
+  const story = '城市图书馆试行延长开放时间 三个月后公布评估';
+  const a = item(story, 'one.example', 12);
+  const b = item(story, 'two.example', 12);
+  const breaking = item('火山喷发导致多地航班停飞', 'three.example');
+  const index = [{ title: breaking.title, url: 'https://news.google.com/rss/articles/fixture', publishedAt: breaking.publishedAt, rank: 0 }];
+  const ranked = rankHomeNews([a, b, breaking], index, { now });
+  assert.equal(ranked[0].sourceCount, 2);
+  assert.equal(ranked[1].index?.url, index[0].url);
+  const copies = rankHomeNews([{ ...a, originalPublisher: 'wire.example' }, { ...b, originalPublisher: 'wire.example' }], [], { now });
+  assert.equal(copies[0].sourceCount, 1);
+  assert.equal(copies[0].isHot, false);
+});
+
+test('publisher markup can declare its encoding without a charset header', () => {
+  const prefix = Buffer.from('<?xml version="1.0" encoding="gb2312"?><title>');
+  const body = Buffer.from([0xd0, 0xc2, 0xce, 0xc5]);
+  const markup = Buffer.concat([prefix, body, Buffer.from('</title>')]);
+  assert.match(decodePublisherText(markup, 'application/rss+xml'), /<title>新闻<\/title>/);
 });

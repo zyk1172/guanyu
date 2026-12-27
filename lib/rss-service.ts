@@ -8,10 +8,14 @@ import {
   getEffectiveRssSourceConfig,
   getRssSourceCatalog,
   parseRssXml,
+  parseRssSourceConfig,
   resolveRssSources,
   validateCustomRssUrl,
 } from '@/lib/rss-core.mjs';
 import { assertPublicOutboundUrl, safeOutboundRequest } from '@/lib/safe-outbound';
+import { privacyHmacHash } from '@/lib/privacy-hash';
+import { decodePublisherText } from '@/lib/publisher-text';
+import { XMLValidator } from 'fast-xml-parser';
 
 type RssHeadline = {
   id: string;
@@ -22,6 +26,7 @@ type RssHeadline = {
   publishedAt: string;
   summary?: string;
   imageUrl?: string;
+  originalPublisherUrl?: string;
 };
 
 export type RssSource = {
@@ -85,7 +90,21 @@ async function assertPublicRssUrl(value: string) {
   return target;
 }
 
-async function requestFeedXml(feedUrl: string) {
+type FeedValidators = { url: string; etag?: string; modified?: string };
+
+class FeedFailure extends Error {
+  constructor(message: string, readonly code: string, readonly retryAt?: number) {
+    super(message);
+  }
+}
+
+function retryAfter(value: string | null, now = Date.now()) {
+  if (!value) return now + 60 * 60_000;
+  const time = /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value);
+  return Number.isFinite(time) ? Math.max(now + 60_000, time) : now + 60 * 60_000;
+}
+
+async function requestFeedXml(feedUrl: string, validators?: FeedValidators) {
   const deadline=Date.now()+FETCH_TIMEOUT_MS;
   let target = await assertPublicRssUrl(feedUrl);
   for (let attempt = 0; attempt <= MAX_REDIRECTS; attempt += 1) {
@@ -97,6 +116,8 @@ async function requestFeedXml(feedUrl: string) {
         Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, text/html;q=0.8, */*;q=0.1',
         'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
         'User-Agent': 'GuanyuRSS/1.0 (+https://guanyu-seven.vercel.app)',
+        ...(validators?.url === target.href && validators.etag ? { 'If-None-Match': validators.etag } : {}),
+        ...(validators?.url === target.href && validators.modified ? { 'If-Modified-Since': validators.modified } : {}),
       },
     });
 
@@ -106,8 +127,21 @@ async function requestFeedXml(feedUrl: string) {
       target = await assertPublicRssUrl(new URL(location, target).toString());
       continue;
     }
-    if (response.status < 200 || response.status >= 300) throw new Error(`RSS 源返回异常状态 (${response.status})。`);
-    return new TextDecoder().decode(response.body);
+    if (response.status === 304 && validators?.url === target.href) return { xml: null, validators };
+    if (response.status < 200 || response.status >= 300) {
+      const restricted = response.status === 401 || response.status === 403;
+      const throttled = response.status === 429;
+      throw new FeedFailure('RSS HTTP ' + response.status, throttled ? 'rate-limited' : restricted ? 'restricted' : 'http-error',
+        throttled || restricted ? retryAfter(response.headers.get('retry-after')) : undefined);
+    }
+    return {
+      xml: decodePublisherText(response.body, response.headers.get('content-type') || ''),
+      validators: {
+        url: target.href,
+        etag: response.headers.get('etag')?.slice(0, 512),
+        modified: response.headers.get('last-modified')?.slice(0, 128),
+      },
+    };
   }
   throw new Error('RSS 获取失败。');
 }
@@ -116,7 +150,8 @@ export async function fetchFeedXml(feedUrl: string) {
   if (activeFetches >= 48) throw new Error('新闻源同步繁忙，请稍候。');
   activeFetches += 1;
   try {
-    return await requestFeedXml(feedUrl);
+    const response = await requestFeedXml(feedUrl);
+    return response.xml ?? '';
   } finally {
     activeFetches -= 1;
   }
@@ -138,10 +173,24 @@ export async function getCachedFeedXml(feedUrl: string) {
   return pending;
 }
 function clientError(error: unknown) {
+  if (error instanceof FeedFailure) return 'RSS 源暂时无法读取。';
   const message = error instanceof Error ? error.message : '';
   if (/超时|Timeout|Abort/i.test(message)) return 'RSS 源响应超时。';
   if (/状态/.test(message)) return 'RSS 源暂时不可用。';
   return 'RSS 源暂时无法读取。';
+}
+
+function localizedSources(config: ReturnType<typeof parseRssSourceConfig>, locale: string): RssSource[] {
+  return resolveRssSources(config).map(source => ({
+    ...source,
+    feedUrl: locale.startsWith('zh') ? source.feedUrlZh || source.feedUrl : source.feedUrl,
+  }));
+}
+
+export async function getAdminRssSources(locale: string) {
+  await ensureRuntimeSchema();
+  const setting = await getOrCreateAppSetting();
+  return localizedSources(parseRssSourceConfig(setting.adminRssFeedIdsJson), locale);
 }
 
 export async function getRssContext(request: Request) {
@@ -161,22 +210,118 @@ export async function getRssContext(request: Request) {
       personalConfig = settings?.rssFeedUrlsJson;
     }
 
+    const personal = canUseOwnApi ? parseRssSourceConfig(personalConfig, []) : null;
     const config = getEffectiveRssSourceConfig({
       canUseOwnApi,
       adminConfig: appSetting.adminRssFeedIdsJson,
       personalConfig,
     });
     const locale = new URL(request.url).searchParams.get('locale') || 'zh-CN';
-    const sources = resolveRssSources(config).map(source => ({
-      ...source,
-      feedUrl: locale.startsWith('zh') ? source.feedUrlZh || source.feedUrl : source.feedUrl,
-    }));
-    return { sources, catalog: (getRssSourceCatalog() as RssSource[]).map(displaySource), config, configSource: canUseOwnApi ? 'personal' : 'admin' };
+    const sources = localizedSources(config, locale);
+    return { sources, catalog: (getRssSourceCatalog() as RssSource[]).map(displaySource), config, configSource: personal && (personal.catalogIds.length || personal.customFeeds.length) ? 'personal' : 'admin' };
 }
 
-export async function loadRssSources(sources: RssSource[], readFeed = getCachedFeedXml) {
-    const settled = await Promise.allSettled(sources.map(async source =>
-      parseRssXml(await readFeed(source.feedUrl), source) as RssHeadline[],
+type FeedState = {
+  validators?: FeedValidators;
+  headlines?: RssHeadline[];
+  checkedAt?: string;
+  lastSuccess?: string;
+  failure?: string;
+  retryAt?: number;
+};
+
+const sourceHealthKey = (source: RssSource) => 'rss-health:' + privacyHmacHash(
+  JSON.stringify([source.id, source.feedUrl, source.feedFormat, source.name, source.headlineOnly]),
+);
+const sourceSync = new Map<string, Promise<RssHeadline[]>>();
+const FEED_HEALTH_TTL = 7 * 24 * 60 * 60_000;
+
+function decodeFeedState(value: string | null | undefined): FeedState {
+  try {
+    return value ? JSON.parse(value) as FeedState : {};
+  } catch {
+    return {};
+  }
+}
+
+function failureCode(error: unknown) {
+  if (error instanceof FeedFailure) return error.code;
+  return /timeout|timed out|超时|abort/i.test(String(error)) ? 'timeout' : 'network-error';
+}
+
+async function syncFeed(source: RssSource, key: string, force: boolean) {
+  const cached = await prisma.newsSearchCache.findUnique({ where: { cacheKey: key } });
+  const previous = cached && cached.expiresAt.getTime() > Date.now() ? decodeFeedState(cached.resultJson) : {};
+  const now = Date.now();
+  if (previous.retryAt && previous.retryAt > now) {
+    throw new FeedFailure('新闻源处于暂停期。', previous.failure || 'rate-limited', previous.retryAt);
+  }
+  if (!force && previous.checkedAt && now - Date.parse(previous.checkedAt) < CACHE_TTL_MS) {
+    if (previous.failure) throw new FeedFailure('新闻源暂时无法读取。', previous.failure);
+    if (previous.headlines?.length) return previous.headlines;
+  }
+  const save = async (state: FeedState) => {
+    const data = {
+      status: 'COMPLETED', leaseUntil: new Date(0),
+      expiresAt: new Date(Math.max(Date.now() + FEED_HEALTH_TTL, state.retryAt ?? 0)),
+      resultJson: JSON.stringify({ ...state, checkedAt: new Date().toISOString() }),
+    };
+    if (cached) {
+      await prisma.newsSearchCache.updateMany({ where: { id: cached.id, updatedAt: cached.updatedAt }, data });
+    } else {
+      await prisma.newsSearchCache.createMany({ data: { cacheKey: key, ...data }, skipDuplicates: true });
+    }
+  };
+
+  try {
+    if (activeFetches >= 48) throw new FeedFailure('新闻源同步繁忙。', 'busy');
+    activeFetches += 1;
+    const response = await requestFeedXml(source.feedUrl, previous.validators).finally(() => { activeFetches -= 1; });
+    const headlines = response.xml === null ? previous.headlines ?? [] : parseRssXml(response.xml, source) as RssHeadline[];
+    if (!headlines.length) {
+      const xml = response.xml ?? '';
+      const validFeed = source.feedFormat === 'html' || (/<(?:rss|feed|(?:\w+:)?rdf)(?:\s|>)/i.test(xml) && XMLValidator.validate(xml) === true);
+      throw new FeedFailure('新闻源没有可读取的标题。', validFeed ? 'empty' : 'format-error');
+    }
+    await save({ headlines, validators: response.validators, lastSuccess: new Date().toISOString() });
+    return headlines;
+  } catch (error) {
+    await save({ ...previous, failure: failureCode(error), retryAt: error instanceof FeedFailure ? error.retryAt : undefined });
+    throw error;
+  }
+}
+
+function syncConfiguredFeed(source: RssSource, force: boolean) {
+  const key = sourceHealthKey(source);
+  const pending = sourceSync.get(key);
+  if (pending) return pending;
+  const sync = syncFeed(source, key, force).finally(() => sourceSync.delete(key));
+  sourceSync.set(key, sync);
+  return sync;
+}
+
+export async function getRssHealth(sources: RssSource[]) {
+  const rows = await prisma.newsSearchCache.findMany({
+    where: { cacheKey: { in: sources.map(sourceHealthKey) }, expiresAt: { gt: new Date() } },
+    select: { cacheKey: true, resultJson: true },
+  });
+  const states = new Map(rows.map(row => [row.cacheKey, decodeFeedState(row.resultJson)]));
+  return sources.map(source => {
+    const state = states.get(sourceHealthKey(source));
+    const latest = Math.max(0, ...(state?.headlines ?? []).map(item => Date.parse(item.publishedAt) || 0));
+    return {
+      id: source.id, name: source.nameZh || source.name,
+      checkedAt: state?.checkedAt, lastSuccess: state?.lastSuccess,
+      latestArticle: latest ? new Date(latest).toISOString() : undefined,
+      failure: state?.failure, retryAt: state?.retryAt,
+    };
+  });
+}
+
+export async function loadRssSources(sources: RssSource[], readFeed?: typeof getCachedFeedXml, force = false) {
+    const settled = await Promise.allSettled(sources.map(async source => readFeed
+      ? parseRssXml(await readFeed(source.feedUrl), source) as RssHeadline[]
+      : syncConfiguredFeed(source, force),
     ));
     const sourceErrors: Array<{ sourceId: string; message: string }> = [];
     const headlines = settled.flatMap((result, index) => {

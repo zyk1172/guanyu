@@ -71,7 +71,7 @@ function NewsDetail({ story, close, analyze, disabled, active, cost, asOf, signe
   const zh = language.startsWith('zh');
   const { headline } = story;
   const related = story.reports.filter((report, index, reports) =>
-    reports.findIndex(item => item.publisher === report.publisher) === index);
+    reports.findIndex(item => (item.originalPublisher || item.publisher) === (report.originalPublisher || report.publisher)) === index);
   const validTime = Number.isFinite(Date.parse(headline.publishedAt))
     && Date.parse(headline.publishedAt) <= Date.parse(asOf) + 5 * 60_000;
   return <Dialog open onClose={close} title={headline.title} closeLabel={zh ? '关闭' : 'Close'}>
@@ -85,7 +85,7 @@ function NewsDetail({ story, close, analyze, disabled, active, cost, asOf, signe
       </p>
       {headline.summary && <p>{headline.summary}</p>}
       {story.isHot && <div className="news-detail-evidence">
-        <p>{zh ? `${story.sourceCount} 个来源关注` : `Covered by ${story.sourceCount} sources`}</p>
+        {story.sourceCount >= 2 && <p>{zh ? `${story.sourceCount} 家独立媒体报道` : `Covered by ${story.sourceCount} independent publishers`}</p>}
         <ul>
           {related.map(report => <li key={report.id}><a href={report.url} target="_blank" rel="noopener noreferrer">{report.publisherName || report.sourceName} · {report.title}</a></li>)}
           {story.index && <li><a href={story.index.url} target="_blank" rel="noopener noreferrer">{zh ? 'Google 新闻头条' : 'Google News headline'}</a></li>}

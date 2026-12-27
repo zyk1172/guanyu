@@ -8,6 +8,7 @@ import { releaseAnalyzeJobAdmission, reserveAnalyzeJobAdmission } from '@/lib/ra
 import { analyzeForUser } from '@/lib/analyze-service';
 import { dispatchQueuedEmails, queueReportCompleted } from '@/lib/email';
 import { Prisma } from '@/lib/generated/prisma/client';
+import { normalizeReportTone } from '@/lib/report-tone';
 import { normalizeReportLanguage, type ReportLanguage } from '@/lib/types';
 import { buildUsagePlan, getUsageSource } from '@/lib/billing';
 import { operationCostCents } from '@/lib/platform-model-core.mjs';
@@ -72,7 +73,7 @@ export async function createAnalyzeJob(userId: string, input: Partial<AnalyzeJob
   try {
     const settings = await prisma.userSettings.findUnique({
       where: { userId },
-      select: { modelSource: true, defaultPlatformModelConfigId: true, llmProvider: true, llmBaseUrl: true, llmApiKeyEncrypted: true, defaultModelName: true, defaultReasoningDepth: true },
+      select: { modelSource: true, defaultPlatformModelConfigId: true, llmProvider: true, llmBaseUrl: true, llmApiKeyEncrypted: true, defaultModelName: true, defaultReasoningDepth: true, defaultReportTone: true },
     });
     const usageSource = await getUsageSource(userId, settings?.modelSource || 'platform');
     let snapshotJson: string | null = null;
@@ -118,7 +119,12 @@ export async function createAnalyzeJob(userId: string, input: Partial<AnalyzeJob
         clientRequestId,
         attemptCount: 0,
         nextAttemptAt: new Date(),
-        inputJson: JSON.stringify({ ...normalizedInput, modelSource: usageSource, admissionEventId: admission.id }),
+        inputJson: JSON.stringify({
+          ...normalizedInput,
+          reportTone: normalizeReportTone(settings?.defaultReportTone),
+          modelSource: usageSource,
+          admissionEventId: admission.id,
+        }),
         modelSnapshotJson: snapshotJson,
         creditCostCents,
       },

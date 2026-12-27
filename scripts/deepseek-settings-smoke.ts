@@ -31,6 +31,10 @@ try {
   const unchanged = await updateModel(await request(admin.id, '/api/admin/platform-models', { ...model, deepseekApiKey: '', action: 'update' })); assert.equal(unchanged.status, 200);
   assert.equal(decryptSecret((await prisma.platformModelConfig.findUniqueOrThrow({ where: { id: modelId } })).deepseekApiKeyEncrypted), 'admin-search-fixture');
   const fields = { modelSource: 'custom', defaultModelName: 'fixture', llmBaseUrl: 'https://api.deepseek.com', llmApiKey: 'personal-model-fixture', searchProvider: 'deepseek', deepseekApiKey: 'personal-search-fixture' };
+  const toneSaved = await PATCH(await request(ordinary.id, '/api/account/settings', { defaultReportTone: 'sharp' }));
+  assert.equal(toneSaved.status, 200);
+  const toneFetched = await GET(await request(ordinary.id, '/api/account/settings'));
+  assert.equal((await toneFetched.json()).defaultReportTone, 'sharp');
   const forbidden = await PATCH(await request(ordinary.id, '/api/account/settings', fields)); assert.equal(forbidden.status, 403);
   const saved = await PATCH(await request(pro.id, '/api/account/settings', fields)); assert.equal(saved.status, 200);
   const safe = await saved.json(); assert.equal(safe.hasDeepseekApiKey, true); assert.equal(safe.searchProvider, 'deepseek'); assert.equal('deepseekApiKeyEncrypted' in safe, false); assert.ok(!JSON.stringify(safe).includes('personal-search-fixture'));
