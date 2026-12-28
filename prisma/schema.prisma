@@ -353,6 +353,11 @@ model PlatformModelConfig {
   @@index([archivedAt])
 }
 
+model NewsPushProviderSetting {
+  provider  String  @id
+  tokenHash String?
+}
+
 model NewsSearchCache {
   id           String   @id @default(cuid())
   cacheKey     String   @unique
