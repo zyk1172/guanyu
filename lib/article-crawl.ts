@@ -11,6 +11,7 @@ import type { HomeHeadline } from './home-news-types';
 const HOUR = 60 * 60_000;
 const CRAWLER_USER_AGENT = ARTICLE_CRAWLER_AGENT + '/1.0 (+https://guanyu-seven.vercel.app)';
 const hosts = () => new Set((process.env.GUANYU_ARTICLE_CRAWL_HOSTS || '').split(',').map(host => host.trim().toLowerCase()).filter(Boolean));
+export const articleCrawlAllowsHost = (host: string) => hosts().has(host);
 const cacheKey = (url: URL) => 'article-crawl:' + privacyHmacHash(url.href);
 const hostKey = (host: string) => 'article-crawl:host:' + privacyHmacHash(host);
 
@@ -104,7 +105,7 @@ export async function crawlRecentArticles(
   priorities = new Set<string>(),
 ) {
   const approved = hosts();
-  if (!approved.size) return;
+  if (!approved.size) return { status: 'disabled' as const, hosts: 0, attempted: 0, saved: 0 };
   const clock = Date.now();
   const slot = Math.floor(clock / HOUR);
   const sorted = [...headlines].sort((a, b) => Number(priorities.has(b.url)) - Number(priorities.has(a.url))
@@ -121,18 +122,20 @@ export async function crawlRecentArticles(
       candidatesByHost.set(url.hostname, candidates);
     }
   }
-  if (!candidatesByHost.size) return;
+  if (!candidatesByHost.size) return { status: 'no-candidates' as const, hosts: 0, attempted: 0, saved: 0 };
 
   const lease = await prisma.newsSearchCache.createMany({
     data: [{ cacheKey: 'article-crawl:slot:' + slot, status: 'COMPLETED', leaseUntil: new Date(0), expiresAt: new Date(clock + 2 * HOUR) }],
     skipDuplicates: true,
   });
-  if (!lease.count) return;
+  if (!lease.count) return { status: 'already-run' as const, hosts: 0, attempted: 0, saved: 0 };
   await prisma.newsSearchCache.deleteMany({ where: { cacheKey: { startsWith: 'article-crawl:' }, expiresAt: { lt: new Date(clock) } } });
 
   const groups = [...candidatesByHost.entries()].sort(([a], [b]) => a.localeCompare(b));
   const offset = (slot * 6) % groups.length;
   const batch = [...groups.slice(offset), ...groups.slice(0, offset)].slice(0, 6);
+  let attempted = 0;
+  let saved = 0;
   await Promise.all(batch.map(async ([host, candidates]) => {
     const key = hostKey(host);
     try {
@@ -174,6 +177,7 @@ export async function crawlRecentArticles(
         if (cached && ((cached.status === 'COMPLETED' && cached.expiresAt.getTime() > Date.now()) || cached.leaseUntil.getTime() > Date.now())) continue;
         if (attempts > 0) await delay(limits.delayMs);
         attempts += 1;
+        attempted += 1;
         try {
           const article = await transport.read(url.href, { userAgent: CRAWLER_USER_AGENT, timeoutMs: 6_000, permits });
           const data = {
@@ -181,6 +185,7 @@ export async function crawlRecentArticles(
             leaseUntil: new Date(0), expiresAt: new Date(Date.now() + 24 * HOUR),
           };
           await prisma.newsSearchCache.upsert({ where: { cacheKey: articleKey }, create: { cacheKey: articleKey, ...data }, update: data });
+          saved += 1;
           lastResult = 'success';
         } catch (error) {
           if (error instanceof ArticleHttpError && [401, 403, 429].includes(error.status)) {
@@ -199,4 +204,5 @@ export async function crawlRecentArticles(
       console.warn('[article-crawl] publisher sync failed');
     }
   }));
+  return { status: 'completed' as const, hosts: batch.length, attempted, saved };
 }

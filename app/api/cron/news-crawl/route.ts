@@ -14,8 +14,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: '无权执行采集任务。' }, { status: 403 });
   }
   try {
-    return NextResponse.json(await runNewsCrawl());
+    const result = await runNewsCrawl();
+    console.info('[news-crawl]', JSON.stringify(result));
+    return NextResponse.json(result);
   } catch {
+    console.warn('[news-crawl] scheduled run failed');
     return NextResponse.json({ error: '新闻采集任务暂时无法执行。' }, { status: 503 });
   }
 }

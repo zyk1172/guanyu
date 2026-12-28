@@ -1,4 +1,8 @@
 import Link from 'next/link';
+import { revalidatePath } from 'next/cache';
+import { AccessError, reserveAccessAttempt } from '@/lib/access';
+import { runNewsCrawl } from '@/lib/news-crawl-worker';
+import CrawlRunButton from './CrawlRunButton';
 import { getArticleCrawlHealth } from '@/lib/article-crawl';
 import { requireAdminPage } from '@/lib/page-auth';
 import { getAdminRssSources, getRssHealth } from '@/lib/rss-service';
@@ -25,6 +29,24 @@ const labels: Record<string, string> = {
 
 function displayTime(value?: string | null) {
   return value ? new Date(value).toLocaleString('zh-CN', { timeZone: 'UTC', timeZoneName: 'short' }) : '—';
+}
+
+export const maxDuration = 90;
+
+async function runCollection() {
+  'use server';
+  const { user } = await requireAdminPage();
+  try {
+    await reserveAccessAttempt('manual-news-crawl', user.id, 3, 10 * 60_000);
+    const result = await runNewsCrawl();
+    if (!result.enabled) return { message: '请先配置获准采集的发布者域名。' };
+    if (result.status === 'already-run') return { message: '本小时已有采集任务，请查看来源状态或稍后再试。' };
+    if (result.status === 'no-candidates') return { message: '近 48 小时内没有匹配授权域名的候选新闻。请检查订阅或推送来源。' };
+    revalidatePath('/admin/news-sources');
+    return { message: '检查 ' + result.hosts + ' 个域名，尝试读取 ' + result.attempted + ' 篇，缓存 ' + result.saved + ' 篇正文。' };
+  } catch (error) {
+    return { message: error instanceof AccessError ? error.message : '采集暂时无法执行，请稍后重试。' };
+  }
 }
 
 export default async function NewsSourceHealthPage() {
@@ -57,6 +79,7 @@ export default async function NewsSourceHealthPage() {
       </section>)}
     <section className="space-y-3">
       <h2 className="text-lg font-semibold">授权正文采集</h2>
+      {crawl.length > 0 && <CrawlRunButton run={runCollection} />}
       {crawl.length ? <ul className="space-y-2">{crawl.map(({ host, result, pausedUntil }) =>
         <li key={host}>{host} · {result ? labels[result.code] || '读取异常' : '等待检查'}
           {result && <> · {displayTime(result.checkedAt)}</>}

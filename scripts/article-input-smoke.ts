@@ -10,7 +10,7 @@ import { handleAnalyze } from '../lib/analyze-service';
 import { createAnalyzeJob, runAnalyzeJob } from '../lib/analyze-job';
 import { crawlRecentArticles, readCrawledArticle } from '../lib/article-crawl';
 import { POST as completeArticle } from '../app/api/audits/[id]/completion/route';
-import { readNewsArticle } from '../lib/article-extraction';
+import { ArticleHttpError, readNewsArticle } from '../lib/article-extraction';
 import { POST as createJob } from '../app/api/analyze/jobs/route';
 import { POST as parseUrl } from '../app/api/parse-url/route';
 import { privacyHmacHash } from '../lib/privacy-hash';
@@ -176,7 +176,7 @@ async function main() {
     let articles = 0;
     try {
       process.env.GUANYU_ARTICLE_CRAWL_HOSTS = host;
-      await crawlRecentArticles([
+      const batch = await crawlRecentArticles([
         { id: 'fixture-blocked', url: `https://${host}/members-only`, title, publishedAt: date, publisher: host, sourceId: 'fixture', sourceName: 'Fixture', feedRank: 0 },
         { id: 'fixture-open', url: crawlAddress, title, publishedAt: date, publisher: host, sourceId: 'fixture', sourceName: 'Fixture', feedRank: 1 },
       ], {
@@ -192,10 +192,21 @@ async function main() {
             date: '', publishedAt: date, publishedAtSource: '', publishedAtConfidence: '' };
         },
       });
+      assert.deepEqual(batch, { status: 'completed', hosts: 1, attempted: 1, saved: 1 });
       assert.equal(articles, 1);
       assert.equal((await readCrawledArticle(crawlAddress))?.imageUrl, image);
       await prisma.newsSearchCache.update({ where: { cacheKey: cache }, data: { expiresAt: new Date(0) } });
       assert.equal(await readCrawledArticle(crawlAddress), null);
+      await prisma.newsSearchCache.deleteMany({ where: { cacheKey: slot } });
+      const limited = await crawlRecentArticles([{ id: 'fixture-rate-limit', url: crawlAddress, title, publishedAt: date,
+        publisher: host, sourceId: 'fixture', sourceName: 'Fixture', feedRank: 0 }], {
+        request: async () => ({ status: 200, headers: new Headers(), body: Buffer.from('User-agent: *\nAllow: /') }),
+        read: async () => { throw new ArticleHttpError(429, '300'); },
+      });
+      assert.deepEqual(limited, { status: 'completed', hosts: 1, attempted: 1, saved: 0 });
+      const hostState = await prisma.newsSearchCache.findUniqueOrThrow({ where: { cacheKey: 'article-crawl:host:' + privacyHmacHash(host) } });
+      assert.equal(JSON.parse(hostState.resultJson!).code, 'rate-limited');
+      assert.ok(hostState.leaseUntil.getTime() >= Date.now() + 290_000);
     } finally {
       if (originalHosts === undefined) delete process.env.GUANYU_ARTICLE_CRAWL_HOSTS;
       else process.env.GUANYU_ARTICLE_CRAWL_HOSTS = originalHosts;

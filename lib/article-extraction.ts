@@ -153,6 +153,7 @@ const ARTICLE_SELECTORS = [
 ];
 
 const SITE_ARTICLE_SELECTORS: Record<string, string[]> = {
+  'gov.uk': ['.gem-c-govspeak .govspeak', '.govuk-govspeak'],
   'reuters.com': ['[data-testid="article-body"]', '[data-testid*="article-body"]'],
   'apnews.com': ['[data-testid="article-content"]', '[data-key="article-body"]'],
   'bbc.com': ['[data-testid="article-body"]', '[data-component="text-block"]'],
