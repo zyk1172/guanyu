@@ -119,10 +119,10 @@ export async function fetchNewsThumbnail(ticket: ImageTicket, options: { request
     let url = input;
     for (let redirects = 0; redirects <= 3; redirects++) {
       const remaining = deadline - Date.now();if (remaining <= 0) throw new Error('image_timeout');
-      const response = await request(url, { timeoutMs: Math.min(isImage ? 4_000 : 5_000, remaining), maxBytes: isImage ? 2500000 : 1200000, headers: { 'User-Agent': 'Guanyu-News-Preview/1.0', Accept: isImage ? 'image/avif,image/webp,image/png,image/jpeg' : 'text/html,application/xhtml+xml' } });
+      const response = await request(url, { timeoutMs: Math.min(isImage ? 4_000 : 5_000, remaining), maxBytes: isImage ? 2500000 : 1200000, requireHttps: options.allowArticleFallback === false, headers: { 'User-Agent': 'Guanyu-News-Preview/1.0', Accept: isImage ? 'image/avif,image/webp,image/png,image/jpeg' : 'text/html,application/xhtml+xml' } });
       if ([301,302,303,307,308].includes(response.status)) {
         const next = newsImageUrl(response.headers.get('location'), url);
-        if (!next || redirects === 3) throw new Error('image_redirect');url = next;continue;
+        if (!next || redirects === 3 || (options.allowArticleFallback === false && !next.startsWith('https://'))) throw new Error('image_redirect');url = next;continue;
       }
       if (response.status !== 200) throw new Error('image_unavailable');
       return { ...response, url };
