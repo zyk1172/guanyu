@@ -14,7 +14,7 @@ import { useUiLanguage } from './LanguageProvider';
 import Dialog from './ui/Dialog';
 import HomeNewsFeed from './HomeNewsFeed';
 
-export default function NewsSearch({ onSelect, busy, canAnalyze, analysisQuote, onOpenManual }: { onSelect: (article: NewsArticle, confirmedQuote?: AnalysisQuote) => Promise<void> | void; busy: boolean; canAnalyze: boolean; analysisQuote: AnalysisQuote | null; onOpenManual: () => void }) {
+export default function NewsSearch({ onSelect, busy, canAnalyze, analysisQuote, onOpenManual, relatedSearch }: { onSelect: (article: NewsArticle, confirmedQuote?: AnalysisQuote) => Promise<void> | void; busy: boolean; canAnalyze: boolean; analysisQuote: AnalysisQuote | null; onOpenManual: () => void; relatedSearch?: { title: string } | null }) {
   const { language } = useUiLanguage();
   const { status } = useSession();
   const text = (zh: string, en: string) => language.startsWith('zh') ? zh : en;
@@ -36,6 +36,21 @@ export default function NewsSearch({ onSelect, busy, canAnalyze, analysisQuote, 
   const requestNumber = useRef(0);
   const input = useRef<HTMLInputElement>(null);
   const resultsPanel = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!relatedSearch) return;
+    const frame = requestAnimationFrame(() => {
+      controller.current?.abort();
+      requestNumber.current++;
+      changed.current = true;
+      setSearching(false);
+      setError('');
+      setQuery(Array.from(relatedSearch.title.trim()).slice(0, 128).join(''));
+      setPeriod('any');
+      setOptionsOpen(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [relatedSearch]);
 
   useEffect(() => {
     try {
