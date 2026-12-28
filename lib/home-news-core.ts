@@ -1,5 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
-import type { HomeHeadline, HomeNewsStory, NewsHeadlineIndex } from './home-news-types';
+import { AGENT_PUSH_SOURCE_ID, HOME_NEWS_RETENTION_MS, type HomeHeadline, type HomeNewsStory, type NewsHeadlineIndex } from './home-news-types';
 
 const HOUR = 3600_000;
 const stop = new Set('the and for with from into amid after before over under about says said this that have has are was were will would could news live updates latest report reports world more what why how who not new all out now its his her their they than been being also just 中国新闻 最新消息 新闻 报道 记者 表示 今天 目前'.split(/\s+/));
@@ -85,6 +85,36 @@ export function parseHeadlineIndex(xml: string): NewsHeadlineIndex[] {
   } catch { return []; }
 }
 
+function rankAgentPush(headlines: HomeHeadline[], regular: HomeHeadline[], now: number) {
+  const articles = new Map<string, HomeHeadline>();
+  const pushed = headlines.filter(item => item.sourceId === AGENT_PUSH_SOURCE_ID).sort((a, b) =>
+    (Date.parse(b.receivedAt || '') || 0) - (Date.parse(a.receivedAt || '') || 0) || a.id.localeCompare(b.id),
+  );
+  for (const item of pushed) {
+    const time = timestamp(item.publishedAt, now);
+    const key = storyUrl(item.url);
+    if (time && now - time <= HOME_NEWS_RETENTION_MS && !articles.has(key)) articles.set(key, item);
+  }
+
+  const duplicates = new Map<string, HomeHeadline[]>();
+  for (const item of regular) {
+    const key = storyUrl(item.url);
+    if (!articles.has(key)) continue;
+    const reports = duplicates.get(key) ?? [];
+    reports.push(item);
+    duplicates.set(key, reports);
+  }
+  const pinned = Array.from(articles, ([url, headline]): HomeNewsStory => ({
+    id: headline.id,
+    headline,
+    reports: [headline, ...(duplicates.get(url) ?? [])],
+    sourceCount: 1,
+    latestAt: headline.publishedAt,
+    isHot: true,
+  }));
+  return { articles, pinned };
+}
+
 export function rankHomeNews(headlines: HomeHeadline[], index: NewsHeadlineIndex[] = [], options: { now?: number; language?: string } = {}) {
   const now = options.now ?? Date.now(), language = options.language || 'zh-CN';
   // Tokenize each bounded article/index item once, not on every pairwise
@@ -95,8 +125,10 @@ export function rankHomeNews(headlines: HomeHeadline[], index: NewsHeadlineIndex
     if(!value){value={normalized:normalizedTitle(item.title),titleTokens:tokens(item.title),contextTokens:tokens(`${item.title} ${item.summary||''}`)};profiles.set(item,value)}
     return value;
   };
-  const seen = new Set<string>();
-  const items = [...headlines].sort((a, b) => a.feedRank - b.feedRank).filter(item => {
+  const regular = headlines.filter(item => item.sourceId !== AGENT_PUSH_SOURCE_ID);
+  const { articles, pinned } = rankAgentPush(headlines, regular, now);
+  const seen = new Set(articles.keys());
+  const items = regular.sort((a, b) => a.feedRank - b.feedRank).filter(item => {
     const key = storyUrl(item.url), time = timestamp(item.publishedAt, now);
     if (seen.has(key) || (time && now - time > 7 * 24 * HOUR)) return false;
     seen.add(key);return true;
@@ -126,11 +158,12 @@ export function rankHomeNews(headlines: HomeHeadline[], index: NewsHeadlineIndex
     };
     return { story, score, latestTime };
   });
-  return scored.sort((a, b) => {
+  const ranked = scored.sort((a, b) => {
     if (a.story.isHot !== b.story.isHot) return Number(b.story.isHot) - Number(a.story.isHot);
     const order = a.story.isHot
       ? Number(b.story.sourceCount >= 2) - Number(a.story.sourceCount >= 2) || b.score - a.score
       : b.latestTime - a.latestTime;
     return order || a.story.id.localeCompare(b.story.id);
-  }).slice(0, 80).map(item => item.story);
+  }).map(item => item.story);
+  return [...pinned, ...ranked].slice(0, 80);
 }

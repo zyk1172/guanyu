@@ -5,11 +5,22 @@ import { AccessError } from './access';
 import { getNewsPushStates, type NewsPushProvider } from './news-push-settings';
 import { assertPublicOutboundUrl, UnsafeOutboundUrlError } from './safe-outbound';
 import { publisherKey, storyUrl } from './home-news-core';
-import { HOME_NEWS_RETENTION_MS, type HomeHeadline } from './home-news-types';
+import { AGENT_PUSH_SOURCE_ID, HOME_NEWS_RETENTION_MS, type HomeHeadline } from './home-news-types';
 import type { RssSource } from './rss-service';
 import type { Snapshot } from './home-news-service';
 
-const providers = { muse: 'Muse', dot: 'Dot' } as const;
+export const AGENT_PUSH_SOURCE: RssSource = {
+  id: AGENT_PUSH_SOURCE_ID,
+  name: 'Agent push',
+  nameZh: '智能体推送',
+  region: 'push',
+  country: '',
+  feedUrl: '',
+  websiteUrl: '',
+  headlineOnly: true,
+  rssAvailability: 'authorized_push',
+  termsNote: '',
+};
 const languages = ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'de-DE', 'it-IT'] as const;
 const eventSchema = z.object({
   eventId: z.string().trim().min(1).max(200),
@@ -73,14 +84,13 @@ export async function storeNewsPush(provider: NewsPushProvider, body: unknown) {
     }
     throw new AccessError('暂时无法校验原文地址，请稍后重试。', 503);
   }
-  const sourceId = 'push-' + provider;
   const canonical = storyUrl(url.href);
   const cacheKey = 'news-push:' + provider + ':' + hash(input.eventId);
   const headline: HomeHeadline = {
-    id: sourceId + ':' + canonical,
+    id: 'push-' + provider + ':' + canonical,
     title: input.title,
-    sourceId,
-    sourceName: providers[provider],
+    sourceId: AGENT_PUSH_SOURCE.id,
+    sourceName: AGENT_PUSH_SOURCE.name,
     publisher: publisherKey(url.href),
     publisherName: input.publisher,
     publishedAt: publishedAt.toISOString(),
@@ -99,56 +109,50 @@ export async function storeNewsPush(provider: NewsPushProvider, body: unknown) {
   return inserted.count > 0;
 }
 
-export async function loadPublicNewsPush(language: string) {
-  const states = await getNewsPushStates().catch(() => {
-    console.warn('[news-push] could not read provider settings');
-    return [];
-  });
-  const batches = await Promise.allSettled(states.filter(state => state.enabled).map(async ({ provider }) => {
-    const id = 'push-' + provider;
-    const source: RssSource = {
-      id, name: providers[provider], nameZh: providers[provider], region: 'push', country: '',
-      feedUrl: '', websiteUrl: '', headlineOnly: true, rssAvailability: 'authorized_push', termsNote: '',
-    };
+export async function loadPublicNewsPush(language?: string) {
+  const states = await getNewsPushStates();
+  const batches = await Promise.all(states.filter(state => state.enabled).map(async ({ provider }) => {
     const rows = await prisma.newsSearchCache.findMany({
       where: {
         cacheKey: { startsWith: 'news-push:' + provider + ':' },
+        status: 'COMPLETED',
         expiresAt: { gt: new Date() },
-        resultJson: { startsWith: JSON.stringify({ language }).slice(0, -1) + ',' },
+        ...(language ? { resultJson: { startsWith: JSON.stringify({ language }).slice(0, -1) + ',' } } : {}),
       },
-      orderBy: [{ expiresAt: 'desc' }, { cacheKey: 'asc' }], take: 80,
+      orderBy: [{ createdAt: 'desc' }, { cacheKey: 'asc' }], take: 80,
       select: { resultJson: true, cacheKey: true, createdAt: true },
     });
-    const records = rows.flatMap(row => {
+    return rows.flatMap(row => {
       if (!row.resultJson) return [];
-      const { headline } = JSON.parse(row.resultJson) as { headline: HomeHeadline };
-      return newsLink(headline.url) ? [{ ...row, headline }] : [];
+      try {
+        const { headline } = JSON.parse(row.resultJson) as { headline: HomeHeadline };
+        return newsLink(headline.url) ? [{ cacheKey: row.cacheKey, createdAt: row.createdAt, headline }] : [];
+      } catch {
+        return [];
+      }
     });
-    return { source, records };
   }));
-  const sources: RssSource[] = [];
-  const headlines: HomeHeadline[] = [];
-  const revisions: string[] = [];
-  let latest = 0;
-  for (const result of batches) {
-    if (result.status === 'rejected') {
-      console.warn('[news-push] could not read a configured provider');
-      continue;
-    }
-    const batch = result.value;
-    if (!batch?.records.length) continue;
-    sources.push(batch.source);
-    batch.records.forEach((row, feedRank) => {
-      headlines.push({ ...row.headline, feedRank });
-      revisions.push(row.cacheKey, row.createdAt.toISOString());
-      latest = Math.max(latest, row.createdAt.getTime());
-    });
-  }
-  return { sources, headlines, revision: revisions.length ? hash(revisions.join(':')).slice(0, 16) : undefined, latest };
+  const records = batches.flat().sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || a.cacheKey.localeCompare(b.cacheKey));
+  const seen = new Set<string>();
+  const unique = records.filter(row => {
+    const key = storyUrl(row.headline.url);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 80);
+  const headlines = unique.map((row, feedRank) => ({
+    ...row.headline,
+    sourceId: AGENT_PUSH_SOURCE.id,
+    sourceName: AGENT_PUSH_SOURCE.name,
+    receivedAt: row.createdAt.toISOString(),
+    feedRank,
+  }));
+  const revision = unique.length ? hash(JSON.stringify(unique.map(row => [row.cacheKey, row.createdAt]))).slice(0, 16) : undefined;
+  return { headlines, revision, latest: unique[0]?.createdAt.getTime() ?? 0 };
 }
 
 export function mergePublicNewsPush(snapshot: Snapshot, pushed: Awaited<ReturnType<typeof loadPublicNewsPush>>): Snapshot {
-  const seen = new Set(snapshot.headlines.map(item => storyUrl(item.url)));
+  const seen = new Set(snapshot.headlines.filter(item => item.sourceId === AGENT_PUSH_SOURCE_ID).map(item => storyUrl(item.url)));
   const headlines = pushed.headlines.filter(item => {
     const url = storyUrl(item.url);
     if (seen.has(url)) return false;

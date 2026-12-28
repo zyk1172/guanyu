@@ -8,7 +8,7 @@ import { parseHeadlineIndex, publisherKey, rankHomeNews } from '../lib/home-news
 import { cachedNewsThumbnail, coverFromHtml, fetchNewsThumbnail, NewsImageBusyError, newsImageHref, readImageTicket } from '../lib/news-media';
 import { homeNewsPayload, loadHomeSnapshot } from '../lib/home-news-service';
 import { adoptSharedNews } from '../lib/home-news-client';
-import type { HomeHeadline } from '../lib/home-news-types';
+import { AGENT_PUSH_SOURCE_ID, type HomeHeadline } from '../lib/home-news-types';
 const now=Date.parse('2026-11-05T08:00:00Z');
 const source={id:'fixture',name:'虚构新闻源',feedUrl:'https://news.example/feed.xml'};
 function item(title:string,publisher='one.example',age=1,extra:Partial<HomeHeadline>={}):HomeHeadline {
@@ -193,4 +193,34 @@ test('publisher markup can declare its encoding without a charset header', () =>
   const body = Buffer.from([0xd0, 0xc2, 0xce, 0xc5]);
   const markup = Buffer.concat([prefix, body, Buffer.from('</title>')]);
   assert.match(decodePublisherText(markup, 'application/rss+xml'), /<title>新闻<\/title>/);
+});
+
+test('unique agent reports lead the hot list in received order and retain a duplicate RSS source', () => {
+  const rss = item('City library announces a weekend opening trial', 'local.example');
+  const otherRss = item('City library announces a weekend opening trial', 'regional.example');
+  const lastReceived = item('Transit trial expanded', 'transit.example', 96, {
+    sourceId: AGENT_PUSH_SOURCE_ID, receivedAt: new Date(now - 30_000).toISOString(),
+  });
+  const firstReceived = item('A national archive releases an inventory', 'archive.example', 72, {
+    sourceId: AGENT_PUSH_SOURCE_ID, receivedAt: new Date(now - 60_000).toISOString(),
+  });
+  const rssDuplicate = { ...rss, id: 'rss-copy', sourceId: 'alternate-feed', url: lastReceived.url + '?utm_source=fixture' };
+  const old = item('Expired agent dispatch', 'old.example', 8 * 24, {
+    sourceId: AGENT_PUSH_SOURCE_ID, receivedAt: new Date(now).toISOString(),
+  });
+  const ranked = rankHomeNews([rss, otherRss, old, firstReceived, rssDuplicate, lastReceived], [], { now, language: 'zh-CN' });
+  assert.equal(ranked.length, 3);
+  assert.deepEqual(ranked.slice(0, 2).map(story => story.headline.id), [lastReceived.id, firstReceived.id]);
+  assert.ok(ranked.every(story => story.isHot));
+  assert.equal(ranked[2].sourceCount, 2);
+  assert.deepEqual(ranked[0].reports.map(report => report.sourceId), [AGENT_PUSH_SOURCE_ID, 'alternate-feed']);
+  assert.equal(ranked[0].sourceCount, 1);
+});
+
+test('a new push revision is applied at the same shared RSS version after a manual refresh', () => {
+  const data = { cacheKey: 'agent-sources', sharedVersion: '2026-11-05T08:00:00.000Z', fetchedAt: '2026-11-05T08:00:00.000Z',
+    sources: [], stories: [], hotCount: 0, sourceErrors: [], indexAvailable: false, pushRevision: 'first' };
+  const server = { ...data, pushRevision: 'next' };
+  const local = { data, manual: true, etag: null };
+  assert.equal(adoptSharedNews(local, server, '"next"').data, server);
 });

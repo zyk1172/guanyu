@@ -1,7 +1,7 @@
 import { browserFeedId, searchArchive } from '@/lib/home-news-history';
 import { after, NextResponse } from 'next/server';
 import { AccessError, reserveAccessAttempt } from '@/lib/access';
-import { loadPublicNewsPush, mergePublicNewsPush } from '@/lib/news-push';
+import { AGENT_PUSH_SOURCE, loadPublicNewsPush, mergePublicNewsPush } from '@/lib/news-push';
 import {
   FeedRefreshingError,
   homeNewsCacheKey,
@@ -38,7 +38,7 @@ function newsResponse(
   if (request.method === 'GET') {
     // Image tickets are renewed on the same hourly boundary as snapshot freshness.
     const hour = Math.floor(Date.now() / HOME_NEWS_REFRESH_MS);
-    const etag = `"rss-v4-${cacheKey}-${language}-${options.sharedVersion}-${options.pushRevision || ''}-${hour}"`;
+    const etag = `"rss-v5-${cacheKey}-${language}-${options.sharedVersion}-${options.pushRevision || ''}-${hour}"`;
     headers.set('ETag', etag);
     if (!options.stale && request.headers.get('if-none-match') === etag) {
       return new Response(null, { status: 304, headers });
@@ -57,19 +57,22 @@ function unavailable(status = 503) {
   return NextResponse.json({ error: '新闻暂时无法读取，请稍后刷新，或使用关键词搜索。' }, { status, headers: privateHeaders });
 }
 
+function pushOnlySnapshot(pushed: Awaited<ReturnType<typeof loadPublicNewsPush>>): Snapshot | undefined {
+  if (!pushed.headlines.length) return undefined;
+  return { headlines: [], index: [], sourceErrors: [], indexAvailable: false, fetchedAt: new Date(pushed.latest).toISOString() };
+}
+
 export async function GET(request: Request) {
   try {
     const language = requestLanguage(request);
-    const { sources, configSource } = await getRssContext(request);
+    const { sources } = await getRssContext(request);
     const cacheKey = homeNewsCacheKey(sources, language);
     const [cached, pushed] = await Promise.all([
       readHomeSnapshot(cacheKey),
-      configSource === 'admin' ? loadPublicNewsPush(language) : null,
+      loadPublicNewsPush(),
     ]);
-    const availableSources = [...sources, ...(pushed?.sources ?? [])];
-    const pushSnapshot = pushed?.headlines.length ? {
-      headlines: [], index: [], sourceErrors: [], indexAvailable: false, fetchedAt: new Date(pushed.latest).toISOString(),
-    } satisfies Snapshot : undefined;
+    const availableSources = [...sources, AGENT_PUSH_SOURCE];
+    const pushSnapshot = pushOnlySnapshot(pushed);
     const params = new URL(request.url).searchParams;
     if (params.has('keyword')) {
       const keyword = params.get('keyword')!.trim();
@@ -77,7 +80,7 @@ export async function GET(request: Request) {
       const allowed = availableSources.filter(item => source === 'all' || browserFeedId(item) === source);
       if (!allowed.length || !keyword || keyword.length > 128) return unavailable(400);
       const snapshot = cached?.data ?? pushSnapshot;
-      const headlines = await searchArchive(allowed, keyword, snapshot && pushed ? mergePublicNewsPush(snapshot, pushed) : snapshot);
+      const headlines = await searchArchive(allowed, keyword, snapshot && mergePublicNewsPush(snapshot, pushed));
       const { sourceHeadlines } = homeNewsPayload({
         headlines, fetchedAt: new Date().toISOString(), index: [], sourceErrors: [], indexAvailable: false,
       }, allowed, language);
@@ -97,10 +100,10 @@ export async function GET(request: Request) {
       if (!pushSnapshot) throw error;
       return pushSnapshot;
     });
-    return newsResponse(request, pushed ? mergePublicNewsPush(snapshot, pushed) : snapshot, availableSources, language, cacheKey, {
+    return newsResponse(request, mergePublicNewsPush(snapshot, pushed), availableSources, language, cacheKey, {
       sharedVersion: snapshot === pushSnapshot ? null : snapshot.fetchedAt,
-      stale: cached?.stale,
-      pushRevision: pushed?.revision,
+      stale: snapshot === pushSnapshot || cached?.stale,
+      pushRevision: pushed.revision,
     });
   } catch (error) {
     return unavailable(error instanceof FeedRefreshingError ? 409 : 503);
@@ -113,17 +116,23 @@ export async function POST(request: Request) {
   try {
     await reserveAccessAttempt('home-news-refresh', requireClientIp(request), 3, 5 * 60_000);
     const language = requestLanguage(request);
-    const { sources, configSource } = await getRssContext(request);
+    const { sources } = await getRssContext(request);
     const cacheKey = homeNewsCacheKey(sources, language);
     const cached = await readHomeSnapshot(cacheKey);
-    const [snapshot, pushed] = await Promise.all([
-      loadLocalHomeSnapshot(sources, language, cached?.data),
-      configSource === 'admin' ? loadPublicNewsPush(language) : null,
+    const [refresh, pushed] = await Promise.all([
+      loadLocalHomeSnapshot(sources, language, cached?.data).then(
+        snapshot => ({ snapshot, stale: false }),
+        () => ({ snapshot: cached?.data, stale: true }),
+      ),
+      loadPublicNewsPush(),
     ]);
-    return newsResponse(request, pushed ? mergePublicNewsPush(snapshot, pushed) : snapshot,
-      [...sources, ...(pushed?.sources ?? [])], language, cacheKey, {
+    const snapshot = refresh.snapshot ?? pushOnlySnapshot(pushed);
+    if (!snapshot) return unavailable();
+    return newsResponse(request, mergePublicNewsPush(snapshot, pushed),
+      [...sources, AGENT_PUSH_SOURCE], language, cacheKey, {
         sharedVersion: cached?.data.fetchedAt ?? null,
-        pushRevision: pushed?.revision,
+        stale: refresh.stale,
+        pushRevision: pushed.revision,
       });
   } catch (error) {
     return unavailable(error instanceof AccessError ? error.status : 503);

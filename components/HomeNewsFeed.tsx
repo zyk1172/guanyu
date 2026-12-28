@@ -10,7 +10,7 @@ import { useUiLanguage } from './LanguageProvider';
 import { useSession } from 'next-auth/react';
 import { formatCreditCents } from '@/lib/platform-model-core.mjs';
 import { adoptSharedNews, readBrowserNews, saveBrowserNews, type BrowserNewsSnapshot } from '@/lib/home-news-client';
-import { HOME_NEWS_REFRESH_MS, type HomeHeadline, type HomeNewsResponse, type HomeNewsStory } from '@/lib/home-news-types';
+import { AGENT_PUSH_SOURCE_ID, HOME_NEWS_REFRESH_MS, type HomeHeadline, type HomeNewsResponse, type HomeNewsStory } from '@/lib/home-news-types';
 import type { NewsArticle } from '@/lib/news-search-types';
 import { newsDate } from '@/lib/news-search-core';
 
@@ -85,6 +85,7 @@ function NewsDetail({ story, close, analyze, disabled, active, cost, asOf, signe
       </p>
       {headline.summary && <p>{headline.summary}</p>}
       {story.isHot && <div className="news-detail-evidence">
+        {headline.sourceId === AGENT_PUSH_SOURCE_ID && <p>{zh ? '智能体推送' : 'Agent push'}</p>}
         {story.sourceCount >= 2 && <p>{zh ? `${story.sourceCount} 家独立媒体报道` : `Covered by ${story.sourceCount} independent publishers`}</p>}
         <ul>
           {related.map(report => <li key={report.id}><a href={report.url} target="_blank" rel="noopener noreferrer">{report.publisherName || report.sourceName} · {report.title}</a></li>)}
@@ -119,12 +120,12 @@ export default function HomeNewsFeed(props: FeedProps) {
 function NewsFeed({ onSelect, busy, canAnalyze, cost, identity, signedIn }: FeedProps & { identity?: string; signedIn: boolean }) {
   const { language } = useUiLanguage();
   const zh = language.startsWith('zh');
-  const storageKey = `guanyu:home-news:v1:${language}:${signedIn ? 'account' : 'guest'}`;
+  const storageKey = `guanyu:home-news:v2:${language}:${signedIn ? 'account' : 'guest'}`;
   const [data, setData] = useState<HomeNewsResponse | null>(null);
   const [initialLoad, setInitialLoad] = useState<'restoring' | 'loading' | 'ready'>('restoring');
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const [mode, setMode] = useState<'hot' | 'latest'>('hot');
+  const [modePreference, setModePreference] = useState<'auto' | 'hot' | 'latest'>('auto');
   const [source, setSource] = useState('all');
   const [expanded, setExpanded] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -151,7 +152,6 @@ function NewsFeed({ onSelect, busy, canAnalyze, cost, identity, signedIn }: Feed
   const show = useCallback((next: BrowserNewsSnapshot) => {
     snapshot.current = next;
     setData(next.data);
-    if (!next.data.hotCount) setMode('latest');
   }, []);
 
   const load = useCallback(async function sync(manual = false, checkStale = true) {
@@ -248,6 +248,7 @@ function NewsFeed({ onSelect, busy, canAnalyze, cost, identity, signedIn }: Feed
   }, [identity, load, show, storageKey]);
 
   const selectedSource = data?.sources.some(item => item.id === source) ? source : 'all';
+  const mode = modePreference === 'auto' ? (data?.hotCount === 0 ? 'latest' : 'hot') : modePreference;
   const archive = useArchive(language, selectedSource, data?.fetchedAt);
   function closeArchive() {
     setArchiveOpen(false);
@@ -287,13 +288,14 @@ function NewsFeed({ onSelect, busy, canAnalyze, cost, identity, signedIn }: Feed
   return <section className="home-news" aria-label={zh?'RSS 新闻推荐':'RSS news recommendations'}>
     <div className="news-feed-toolbar">
       <NewsModeTabs mode={mode} zh={zh} onChange={next => {
-        setMode(next); setExpanded(false); archive.setKeyword(''); setArchiveOpen(false);
+        setModePreference(next); setExpanded(false); archive.setKeyword(''); setArchiveOpen(false);
       }} />
       <div className="news-source-tools">
         <Select aria-label={zh ? '新闻源筛选' : 'News source'} className="news-source-filter" value={selectedSource}
           onChange={event => {
             setSource(event.target.value);
-            setMode(event.target.value === 'all' && data?.hotCount ? 'hot' : 'latest');
+            const nextSource = event.target.value;
+            setModePreference(nextSource === 'all' ? 'auto' : nextSource === AGENT_PUSH_SOURCE_ID ? 'hot' : 'latest');
             setExpanded(false);
           }}>
           <option value="all">{zh ? '全部新闻源' : 'All sources'}</option>
