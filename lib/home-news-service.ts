@@ -6,7 +6,7 @@ import { fetchFeedXml, getCachedFeedXml, loadRssSources, type RssSource } from '
 import { parseHeadlineIndex, publisherKey, rankHomeNews, storyUrl } from './home-news-core';
 import { newsImageHref } from './news-media';
 import { RSS_SOURCE_CATALOG, type RssHeadline } from './rss-core.mjs';
-import { HOME_NEWS_REFRESH_MS, HOME_NEWS_RETENTION_MS, type HomeHeadline, type HomeNewsPayload, type NewsHeadlineIndex } from './home-news-types';
+import { AGENT_PUSH_SOURCE_ID, HOME_NEWS_REFRESH_MS, HOME_NEWS_RETENTION_MS, type HomeHeadline, type HomeNewsPayload, type NewsHeadlineIndex } from './home-news-types';
 
 export type Snapshot = { headlines: HomeHeadline[]; index: NewsHeadlineIndex[]; sourceErrors: HomeNewsPayload['sourceErrors']; fetchedAt: string; indexAvailable: boolean };
 const publisherCatalog = new Map(RSS_SOURCE_CATALOG.map(source => [publisherKey(source.websiteUrl), source]));
@@ -52,7 +52,8 @@ export function homeNewsPayload(snapshot: Snapshot, sources: RssSource[], langua
       ...headline,
       publisherName,
       publishedAt: Number.isFinite(published) && published <= now + 300_000 ? headline.publishedAt : '',
-      imageHref: feed?.headlineOnly || catalogSource?.headlineOnly ? undefined : newsImageHref(headline.url, headline.imageUrl),
+      imageHref: headline.sourceId === AGENT_PUSH_SOURCE_ID ? headline.imageHref
+        : feed?.headlineOnly || catalogSource?.headlineOnly ? undefined : newsImageHref(headline.url, headline.imageUrl),
     };
   }
 

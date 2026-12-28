@@ -367,8 +367,16 @@ model NewsSearchCache {
   expiresAt    DateTime
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+  newsPushMaterial NewsPushMaterial?
 
   @@index([expiresAt])
+}
+
+model NewsPushMaterial {
+  cacheId String          @id
+  cache   NewsSearchCache @relation(fields: [cacheId], references: [id], onDelete: Cascade)
+  content String?
+  jpeg    Bytes?
 }
 
 model ModelUsageEvent {

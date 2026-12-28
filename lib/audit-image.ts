@@ -12,6 +12,7 @@ type AuditSource = { id: string; auditResultJson: string };
 function articleUrl(audit: AuditSource) {
   try {
     const report = JSON.parse(audit.auditResultJson);
+    if (report.meta?.agentSuppliedContent === true) return '';
     return newsImageUrl(report.meta?.sourceUrl ?? report.meta?.source_url ?? report.sourceUrl ?? report.source_url);
   } catch { return ''; }
 }

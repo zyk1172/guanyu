@@ -1,3 +1,4 @@
+import { isNewsPushRef } from './home-news-types';
 import type { WebSearchSource } from './search';
 import type { NewsArticle, NewsSearchResult, NewsProvider, NewsPeriod } from './news-search-types';
 
@@ -56,7 +57,7 @@ export function decodeNewsSearchDraft(raw: string | null, now = Date.now()): New
     const terms = data.result?.searchTerms;
     if (terms !== undefined && (!Array.isArray(terms) || terms.length > 2 || terms.some(term => !normalizeNewsQuery(term)))) return null;
     if (data.result?.aiRanked !== undefined && typeof data.result.aiRanked !== 'boolean') return null;
-    const valid = (a: NewsArticle) => a && typeof a.title === 'string' && a.title.length <= 300 && typeof a.snippet === 'string' && a.snippet.length <= 800 && typeof a.source === 'string' && a.source.length <= 120 && newsUrl(a.url) && typeof a.provider === 'string' && (a.publishedAt === null || newsDate(a.publishedAt));
+    const valid = (a: NewsArticle) => a && typeof a.title === 'string' && a.title.length <= (a.provider === 'rss' ? 500 : 300) && typeof a.snippet === 'string' && a.snippet.length <= 800 && typeof a.source === 'string' && a.source.length <= 120 && newsUrl(a.url) && typeof a.provider === 'string' && (a.pushRef === undefined || (a.provider === 'rss' && isNewsPushRef(a.pushRef))) && (a.publishedAt === null || newsDate(a.publishedAt));
     if (data.result?.articles.some((a: NewsArticle) => !valid(a)) || (data.pending !== null && !valid(data.pending))) return null;
     // Discard results from the old general-web fallback after the news-only upgrade.
     if (data.result?.webFallback) return { query: data.query, provider: data.provider, period: data.period, result: null, pending: null };

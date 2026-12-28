@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { isNewsPushRef } from '@/lib/home-news-types';
 import type { Prisma } from '@/lib/generated/prisma/client';
 import { after, NextResponse } from 'next/server';
 import { cacheDelByPrefix, CACHE_KEYS } from '@/lib/cache';
@@ -878,6 +880,11 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
     const normalizedPublishedAt = normalizedResult.meta?.publishedAt || '';
     const normalizedPublishedAtConfidence = normalizedResult.meta?.publishedAtConfidence || 'unknown';
 
+    const pushMaterial = sourceContentIsWeb && isNewsPushRef(body.pushRef)
+      ? await (await import('./news-push')).readNewsPushForAudit(body.pushRef, String(sourceUrl), content)
+      : null;
+    if (pushMaterial?.suppliedContent) normalizedResult.meta.agentSuppliedContent = true;
+
     const committed = await commitUsageWithResult(usagePlan, async (tx, pointTransaction) => {
       const dbRecord = await tx.audit.create({
         data: {
@@ -915,6 +922,14 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
           heatScore: 0,
         },
       });
+      if (pushMaterial?.jpeg) {
+        await tx.auditImage.create({ data: {
+          auditId: dbRecord.id,
+          jpeg: pushMaterial.jpeg,
+          digest: createHash('sha256').update(pushMaterial.jpeg).digest('hex'),
+          retryAfter: new Date(0),
+        } });
+      }
       if (pointTransaction) {
         await tx.pointTransaction.update({ where: { id: pointTransaction.id }, data: { auditId: dbRecord.id } });
       }
@@ -922,7 +937,7 @@ export async function handleAnalyze(userId: string, body: any, executionContext:
       return dbRecord;
     });
     const dbRecord = committed.result;
-    if (sourceContentIsWeb) {
+    if (sourceContentIsWeb && !pushMaterial?.suppliedContent && !pushMaterial?.jpeg) {
       try {
         after(async () => {
           try {

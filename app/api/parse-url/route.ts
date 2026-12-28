@@ -4,6 +4,9 @@ import { sameOriginResponse } from '@/lib/request-security';
 import { readCrawledArticleForAnalysis } from '@/lib/article-crawl';
 import { readNewsArticle } from '@/lib/article-extraction';
 import { ArticleInputError } from '@/lib/article-input';
+import { getCurrentUser } from '@/lib/auth';
+import { isNewsPushRef } from '@/lib/home-news-types';
+import { readNewsPushForAnalysis } from '@/lib/news-push';
 import { AppError } from '@/lib/app-error';
 
 export const maxDuration = 30;
@@ -41,15 +44,27 @@ export async function POST(request: Request) {
     }
     await reservePublicUrlParseAttempt(clientIp);
     const body = await request.json();
-    const { url } = body;
+    const { url, pushRef } = body;
 
     if (!url || typeof url !== 'string') {
       return NextResponse.json({ error: '缺少 URL 参数。', code: 'INVALID_INPUT' }, { status: 400 });
     }
 
+    const headers = { 'Cache-Control': 'private, no-store' };
+    let pushed;
+    if (pushRef !== undefined) {
+      if (!isNewsPushRef(pushRef)) throw new AppError('INVALID_INPUT', '推送引用无效。', 400);
+      if (!await getCurrentUser(request)) throw new AppError('UNAUTHENTICATED', '请登录后读取推送正文。', 401);
+      pushed = await readNewsPushForAnalysis(pushRef, url);
+      if (!pushed) throw new AppError('UPSTREAM_NOT_FOUND', '该推送已失效，或与原文链接不匹配。', 404);
+      if (pushed.content) return NextResponse.json(pushed, { headers });
+    }
+
     const result = (await readCrawledArticleForAnalysis(url).catch(() => null)) ?? await readNewsArticle(url);
 
-    return NextResponse.json(result);
+    return pushed
+      ? NextResponse.json({ ...result, url: pushed.url, pushRef: pushed.pushRef }, { headers })
+      : NextResponse.json(result);
 
   } catch (error: any) {
     if (error instanceof AppError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });

@@ -28,6 +28,7 @@ interface AuditSubmitData {
   mode: AnalysisMode;
   reportLanguage: ReportLanguage;
   sourceUrl?: string;
+  pushRef?: string;
   quote: AnalysisQuote;
 }
 

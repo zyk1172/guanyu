@@ -4,7 +4,11 @@ export const AGENT_PUSH_SOURCE_ID = 'agent-push';
 export const HOME_NEWS_REFRESH_MS = 60 * 60_000;
 export const HOME_NEWS_RETENTION_MS = 7 * 24 * HOME_NEWS_REFRESH_MS;
 
-export type HomeHeadline = RssHeadline & { publisher: string; publisherName?: string; originalPublisher?: string; feedRank: number; imageHref?: string; receivedAt?: string };
+export function isNewsPushRef(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:muse|dot):[0-9a-f]{64}$/.test(value);
+}
+
+export type HomeHeadline = RssHeadline & { publisher: string; publisherName?: string; originalPublisher?: string; feedRank: number; imageHref?: string; receivedAt?: string; pushRef?: string };
 export type NewsHeadlineIndex = { title: string; url: string; publishedAt: string; rank: number };
 export type HomeNewsStory = {
   id: string;

@@ -1,6 +1,9 @@
-import { loadPublicNewsPush, mergePublicNewsPush, storeNewsPush } from '../lib/news-push';
+import { loadPublicNewsPush, mergePublicNewsPush, readNewsPushForAudit, storeNewsPush } from '../lib/news-push';
 import { authenticateNewsPush } from '../lib/news-push-settings';
 import { PATCH as configurePush } from '../app/api/admin/news-push/route';
+import sharp from 'sharp';
+import { GET as pushedImage } from '../app/api/news/push-image/[ref]/route';
+import { POST as parseArticle } from '../app/api/parse-url/route';
 import { POST as ingestPush } from '../app/api/news/ingest/[provider]/route';
 import { archiveNews, searchArchive } from '../lib/home-news-history';
 import assert from 'node:assert/strict';
@@ -182,7 +185,24 @@ async function main(){
    assert.equal((await submit({...event, eventId: suffix + '-other', url: 'https://example.org/news/' + suffix})).status, 201);
    await assert.rejects(storeNewsPush('muse', {...event, url: 'https://127.0.0.1/news'}), {status: 400});
    await assert.rejects(storeNewsPush('muse', {...event, url: 'http://example.com/news'}), {status: 400});
+   const before = await loadPublicNewsPush();
+   const content = ('The city library extended its evening hours after collecting feedback from readers who work during the day. '
+     + 'The trial will run for six weeks before the library board compares evening attendance across the branches. ').repeat(45).trim();
+   const imageBase64 = (await sharp({create: {
+    width: 100, height: 70, channels: 3, background: '#658cbf',
+   }}).png().toBuffer()).toString('base64');
+   assert.equal((await submit({...event, imageBase64: 'aW52YWxpZA=='})).status, 400);
+   assert.equal((await submit({...event, url: 'https://example.com/another-article'})).status, 409);
+   const enrichment = await submit({...event, content, imageBase64});
+   assert.equal(enrichment.status, 200);
+   assert.deepEqual(await enrichment.json(), {
+    accepted: false, duplicate: false, updated: true, contentAccepted: true, imageAccepted: true,
+   });
+   assert.equal((await (await submit({...event, content, imageBase64})).json()).duplicate, true);
    const pushed = await loadPublicNewsPush();
+   assert.notEqual(pushed.revision, before.revision);
+   assert.deepEqual(pushed.headlines.map(item => item.receivedAt), before.headlines.map(item => item.receivedAt));
+   assert.ok(!JSON.stringify(pushed).includes(content));
    assert.ok(pushed.revision);
    assert.ok(pushed.headlines.some(item => item.url === 'https://example.org/news/' + suffix));
    const headline = pushed.headlines.find(item => item.url === 'https://example.com/push/' + suffix)!;
@@ -191,6 +211,43 @@ async function main(){
    assert.equal(mergePublicNewsPush({...snapshot, headlines: [headline]}, pushed).headlines.filter(item => item.url === headline.url).length, 1);
 
    const trustedRequest = await request(users[0], 'zh-CN');
+   assert.ok(headline.pushRef);
+   assert.ok(headline.imageHref);
+   const imagePath = 'http://localhost' + headline.imageHref;
+   const imageContext = {params: Promise.resolve({ref: headline.pushRef})};
+   const photo = await pushedImage(new Request(imagePath), imageContext);
+   assert.equal(photo.status, 200);
+   assert.equal(photo.headers.get('content-type'), 'image/jpeg');
+   assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).format, 'jpeg');
+   const parse = (url: string, cookie?: string) => parseArticle(new NextRequest('http://localhost/api/parse-url', {
+    method: 'POST',
+    headers: {origin: 'http://localhost', 'content-type': 'application/json',
+     'x-forwarded-for': '198.51.100.' + (1 + Number.parseInt(suffix.slice(0, 2), 16) % 200), ...(cookie ? {cookie} : {})},
+    body: JSON.stringify({url, pushRef: headline.pushRef}),
+   }));
+   assert.equal((await parse(event.url)).status, 401);
+   const cookie = trustedRequest.headers.get('cookie')!;
+   assert.equal((await parse('https://example.com/wrong-article', cookie)).status, 404);
+   const parsed = await parse(event.url, cookie);
+   assert.equal(parsed.status, 200);
+   assert.equal(parsed.headers.get('cache-control'), 'private, no-store');
+   assert.deepEqual(await parsed.json(), {
+    title: event.title, source: event.publisher, content, publishedAt: event.publishedAt, url: headline.url, pushRef: headline.pushRef,
+   });
+   const auditMaterial = await readNewsPushForAudit(headline.pushRef, headline.url, content);
+   assert.equal(auditMaterial?.suppliedContent, true);
+   assert.ok(auditMaterial.jpeg?.length);
+   assert.equal(await readNewsPushForAudit(headline.pushRef, 'https://example.com/wrong-article', content), null);
+   const dotId = suffix + '-dot';
+   keys.push('news-push:dot:' + crypto.createHash('sha256').update(dotId).digest('hex'));
+   const direct = await ingestPush(new NextRequest('http://localhost/api/news/ingest/dot', {
+    method: 'POST', headers: {authorization: 'Bearer ' + dotToken, 'content-type': 'application/json'},
+    body: JSON.stringify({...event, eventId: dotId, url: 'https://example.org/dot/' + suffix, content, imageBase64}),
+   }), {params: Promise.resolve({provider: 'dot'})});
+   assert.equal(direct.status, 201);
+   assert.deepEqual(await direct.json(), {
+    accepted: true, duplicate: false, contentAccepted: true, imageAccepted: true,
+   });
    const normalDuplicate = {...snapshot.headlines[0], url: headline.url};
    const testSnapshot = {...snapshot, headlines: [normalDuplicate], fetchedAt: new Date().toISOString()};
    await prisma.newsSearchCache.update({where: {cacheKey: keys[0]}, data: {resultJson: JSON.stringify(testSnapshot)}});
@@ -198,7 +255,8 @@ async function main(){
     assert.ok(data.sources.some(source => source.id === AGENT_PUSH_SOURCE_ID && source.nameZh === '智能体推送'));
     assert.ok(data.stories.length >= 2 && data.stories.slice(0, 2).every(story => story.isHot && story.headline.sourceId === AGENT_PUSH_SOURCE_ID));
     assert.equal(data.stories.filter(story => story.headline.url === headline.url).length, 1);
-    assert.ok(data.sourceHeadlines?.[AGENT_PUSH_SOURCE_ID].some(item => item.url === headline.url));
+    assert.ok(data.sourceHeadlines?.[AGENT_PUSH_SOURCE_ID].some(item => item.url === headline.url && item.imageHref === headline.imageHref));
+    assert.ok(!JSON.stringify(data).includes(content));
    };
    const response = await home(trustedRequest);
    assert.equal(response.status, 200);
@@ -229,6 +287,8 @@ async function main(){
    await assert.rejects(authenticateNewsPush('muse', 'Bearer ' + rotated), {status: 404});
    assert.equal(await authenticateNewsPush('dot', 'Bearer ' + dotToken), 'dot');
    assert.ok(!(await loadPublicNewsPush()).headlines.some(item => item.title === event.title));
+   assert.equal((await pushedImage(new Request(imagePath), imageContext)).status, 404);
+   assert.equal((await parse(event.url, cookie)).status, 404);
   } finally {
    await prisma.$transaction([
     prisma.newsPushProviderSetting.deleteMany({where: {provider: {in: ['muse', 'dot']}}}),

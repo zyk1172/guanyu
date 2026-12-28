@@ -38,6 +38,7 @@ export async function POST(request: Request) {
       content: body.content,
       focus: body.focus,
       sourceUrl: body.sourceUrl,
+      pushRef: body.pushRef,
       reportLanguage: body.reportLanguage || reportLanguageFromRequest(request),
     }, body.clientRequestId, analysisQuoteSchema.safeParse(body.quote).data ?? null);
   } catch (error) {

@@ -13,6 +13,7 @@ import { normalizeReportLanguage, type ReportLanguage } from '@/lib/types';
 import { buildUsagePlan, getUsageSource } from '@/lib/billing';
 import { operationCostCents } from '@/lib/platform-model-core.mjs';
 import { encodePlatformModelSnapshot, platformModelSnapshot, resolvePlatformModel } from '@/lib/platform-models';
+import { isNewsPushRef } from '@/lib/home-news-types';
 import { articleFromGuanyuExport, assertArticleText } from '@/lib/article-input';
 
 const MAX_NEWS_CONTENT_LENGTH = 30_000;
@@ -27,6 +28,7 @@ export type AnalyzeJobInput = {
   focus?: string;
   reportLanguage?: ReportLanguage;
   sourceUrl?: string;
+  pushRef?: string;
 };
 
 function normalizeSourceUrl(value: unknown) {
@@ -48,6 +50,7 @@ export function normalizeAnalyzeJobInput(input: Partial<AnalyzeJobInput>) {
     content: (extracted?.content || body).trim().slice(0, MAX_NEWS_CONTENT_LENGTH),
     focus: String(input.focus || '').trim().slice(0, 1000),
     sourceUrl: normalizeSourceUrl(input.sourceUrl) || normalizeSourceUrl(extracted?.url),
+    ...(isNewsPushRef(input.pushRef) ? { pushRef: input.pushRef } : {}),
     ...(typeof input.reportLanguage === 'string'
       ? { reportLanguage: normalizeReportLanguage(input.reportLanguage) }
       : {}),
