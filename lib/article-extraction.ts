@@ -154,6 +154,7 @@ const ARTICLE_SELECTORS = [
 
 const SITE_ARTICLE_SELECTORS: Record<string, string[]> = {
   'gov.uk': ['.gem-c-govspeak .govspeak', '.govuk-govspeak'],
+  'bluewin.ch': ['.c-article-container__body'],
   'reuters.com': ['[data-testid="article-body"]', '[data-testid*="article-body"]'],
   'apnews.com': ['[data-testid="article-content"]', '[data-key="article-body"]'],
   'bbc.com': ['[data-testid="article-body"]', '[data-component="text-block"]'],
@@ -476,6 +477,42 @@ function extractBestArticleText($: cheerio.CheerioAPI, title: string, url: strin
   return content;
 }
 
+// Bluewin streams its public article through hidden transport containers. Only
+// use a fragment when the response explicitly connects it to a visible target.
+function restoreBluewinArticle($: cheerio.CheerioAPI, url: string) {
+  if (!/^https?:\/\/(?:www\.)?bluewin\.ch\//i.test(url)) return;
+  const hiddenVisibility = '[aria-hidden="true"], [style*="display:none"], [style*="display: none"], [style*="visibility:hidden"], [style*="visibility: hidden"]';
+  const article = $('.c-article-container__body').first();
+  const container = article.closest('[hidden]');
+  if (!container.is('div[id^="S:"]') || article.closest(hiddenVisibility).length) return;
+  let segment = container.attr('id');
+
+  const targets = new Map<string, string>();
+  $('script:not([src]):not([type]), script[type="text/javascript"]:not([src])').each((_, script) => {
+    const statements = $(script).text().matchAll(/(?:^|[;}])\s*\$(RS|RC)\("([BPS]:[a-z0-9]+)","([BPS]:[a-z0-9]+)"\)(?=$|[;\s])/gi);
+    for (const [, call, left, right] of statements) {
+      if (call === 'RS' && left.startsWith('S:') && right.startsWith('P:')) targets.set(left, right);
+      if (call === 'RC' && left.startsWith('B:') && right.startsWith('S:')) targets.set(right, left);
+    }
+  });
+
+  const visited = new Set<string>();
+  while (segment && !visited.has(segment) && visited.size < 12) {
+    visited.add(segment);
+    const targetId = targets.get(segment);
+    if (!targetId) return;
+    const target = $('template[id="' + targetId + '"]');
+    if (target.length !== 1 || target.closest(hiddenVisibility).length) return;
+    const parent = target.closest('[hidden]');
+    if (!parent.length) {
+      if (targetId.startsWith('B:')) $('body').append(article.clone());
+      return;
+    }
+    if (!parent.is('div[hidden][id^="S:"]')) return;
+    segment = parent.attr('id');
+  }
+}
+
 export function parseArticleHtml(html: string, url: string): ParseResult {
   const $ = cheerio.load(html);
   const metadata = extractStructuredMetadata($);
@@ -488,6 +525,7 @@ export function parseArticleHtml(html: string, url: string): ParseResult {
     throw new ArticleInputError('ARTICLE_ACCESS_BLOCKED');
   }
 
+  if (!accessNotice) restoreBluewinArticle($, url);
   $(REMOVE_SELECTORS).remove();
   $('[hidden], [aria-hidden="true"], [style]').filter((_, node) => $(node).is('[hidden], [aria-hidden="true"]')
     || /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test($(node).attr('style') || '')).remove();

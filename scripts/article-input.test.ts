@@ -107,3 +107,17 @@ test('each report tone is preserved in both generation prompts with unchanged ev
     }
   }
 });
+
+test('Bluewin streaming fragments are read only when explicitly revealed at a visible page target', () => {
+  const article = '<div hidden id="S:2"><div class="c-article-container__body"><p>' + body + '</p></div></div>';
+  const shell = '<div hidden id="S:0"><template id="P:1"></template></div>'
+    + '<div hidden id="S:1"><template id="P:2"></template></div>';
+  const reveal = '<script>$RS("S:2","P:2");$RS("S:1","P:1");$RC("B:0","S:0");</script>';
+  const bluewin = 'https://www.bluewin.ch/en/news/library-fixture';
+  const visible = '<main><template id="B:0"></template></main>' + shell + article;
+  assert.ok(parseArticleHtml(page(visible + reveal), bluewin).content.includes(body));
+  fails(() => parseArticleHtml(page(visible), bluewin), 'ARTICLE_BODY_MISSING');
+  fails(() => parseArticleHtml(page(visible + reveal), url), 'ARTICLE_BODY_MISSING');
+  const hidden = '<main hidden><template id="B:0"></template></main>' + shell + article;
+  fails(() => parseArticleHtml(page(hidden + reveal), bluewin), 'ARTICLE_BODY_MISSING');
+});

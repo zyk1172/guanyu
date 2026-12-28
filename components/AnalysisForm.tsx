@@ -1,7 +1,7 @@
 'use client';
 
 import type { AnalysisQuote } from '@/lib/analysis-quote';
-import { Button, Input, Textarea } from '@/components/ui/controls';
+import { Button, ButtonLink, Input, Textarea } from '@/components/ui/controls';
 import Dialog from '@/components/ui/Dialog';
 import { ANALYSIS_DRAFT_KEY, decodeAnalysisDraft, encodeAnalysisDraft } from '@/lib/analysis-draft';
 import { NEWS_SEARCH_DRAFT_KEY, decodeNewsSearchDraft, encodeNewsSearchDraft } from '@/lib/news-search-core';
@@ -84,6 +84,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
   const [selectedNews, setSelectedNews] = useState<NewsArticle | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [parseFailure, setParseFailure] = useState<ParseFailure | null>(null);
+  const [relatedSearch, setRelatedSearch] = useState<{ title: string } | null>(null);
   const [parseTrigger, setParseTrigger] = useState<HTMLElement | null>(null);
   const [canAnalyze, setCanAnalyze] = useState(false);
   const [shortage, setShortage] = useState(false);
@@ -235,7 +236,14 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
     : parseFailureInfo && `${t('parse.reasonLabel', undefined, { reason: t(parseFailureInfo.reasonKey) })} ${t(parseFailureInfo.explanationKey)}`;
 
   const focusManualContent = () => {
-    setParseFailure(null);setManualOpen(true);
+    const article = parseFailure?.article;
+    if (article && !content.trim()) {
+      setTitle(article.title);
+      setSource(article.source);
+      setParsedSourceUrl('');
+    }
+    setParseFailure(null);
+    setManualOpen(true);
     requestAnimationFrame(() => {
       setInputMode('text');
       contentRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' });
@@ -245,7 +253,10 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
 
   return (
     <>
-    <NewsSearch onSelect={handleNewsSelect} busy={isLoading||isParsing} canAnalyze={canAnalyze || shortage} analysisQuote={analysisQuote} onOpenManual={()=>{setManualOpen(true);requestAnimationFrame(()=>{contentRef.current?.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});contentRef.current?.focus({preventScroll:true})})}}/>
+    {isParsing && selectedNews && !manualOpen && <p role="status" className="motion-feedback news-feed-notice">
+      {language.startsWith('zh') ? '正在读取新闻正文…' : 'Reading article text…'}
+    </p>}
+    <NewsSearch relatedSearch={relatedSearch} onSelect={handleNewsSelect} busy={isLoading||isParsing} canAnalyze={canAnalyze || shortage} analysisQuote={analysisQuote} onOpenManual={()=>{setManualOpen(true);requestAnimationFrame(()=>{contentRef.current?.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});contentRef.current?.focus({preventScroll:true})})}}/>
     <details id="analysis" className="news-analysis-disclosure scroll-mt-24" open={manualOpen} onToggle={event=>setManualOpen(event.currentTarget.open)}><summary>{language.startsWith('zh')?'分析一篇报道':'Analyze an article'}<ChevronDown size={18} strokeWidth={1.75} aria-hidden="true"/></summary>
     <div className="news-analysis-panel">
       {draftNotice && <p role="status" className="mb-4 rounded-lg bg-[var(--color-primary-soft)] p-3 text-sm">{c[draftNotice]}</p>}
@@ -281,6 +292,16 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
     </details>
       {parseFailure && parseFailureDescription && <Dialog open onClose={() => setParseFailure(null)} title={t('parse.modalTitle')} closeLabel={t('common.close')} role="alertdialog" returnFocus={parseTrigger} description={parseFailureDescription}>
         <p className="rounded-lg bg-[var(--color-surface-muted)] p-4 text-sm leading-relaxed text-[var(--color-text-muted)]">{t('parse.noReportNotice')} {t('parse.modalInstructions')}</p>
+        {parseFailure.article && <div className="flex flex-wrap gap-2">
+          <ButtonLink href={parseFailure.article.url} target="_blank" rel="noopener noreferrer">
+            {language.startsWith('zh') ? '查看原文' : 'Open original'}
+          </ButtonLink>
+          <Button onClick={() => {
+            if (!parseFailure.article) return;
+            setRelatedSearch({ title: parseFailure.article.title });
+            setParseFailure(null);
+          }}>{language.startsWith('zh') ? '搜索同一事件' : 'Find coverage of this event'}</Button>
+        </div>}
         <div className="ui-dialog-actions">
           <Button onClick={() => void handleParseUrl(parseFailure.article?.url, parseFailure.article, parseFailure.confirmedQuote)} disabled={isParsing}>{t('common.retry')}</Button>
           <Button variant="primary" onClick={focusManualContent}>{t('parse.manualPaste')}</Button>
