@@ -12,7 +12,7 @@ import {RSS_SOURCE_CATALOG} from '../lib/rss-core.mjs';
 import {getRssContext} from '../lib/rss-service';
 import {FeedRefreshingError,homeNewsCacheKey,homeNewsPayload,readHomeSnapshot,refreshHomeSnapshot,type Snapshot} from '../lib/home-news-service';
 import { GET as home, POST as refresh } from '../app/api/news/home/route';
-import { HOME_NEWS_REFRESH_MS, HOME_NEWS_RETENTION_MS } from '../lib/home-news-types';
+import { AGENT_PUSH_SOURCE_ID, HOME_NEWS_REFRESH_MS, HOME_NEWS_RETENTION_MS, type HomeNewsResponse } from '../lib/home-news-types';
 import {GET as image} from '../app/api/news/image/route';
 
 async function main(){
@@ -168,7 +168,7 @@ async function main(){
    const event = {
     eventId: suffix, publisher: 'Fixture Publisher', title: 'Fixture pushed article ' + suffix,
     url: 'https://example.com/push/' + suffix + '?utm_source=muse',
-    language: 'zh-CN', publishedAt: new Date().toISOString(),
+    language: 'en-US', publishedAt: new Date().toISOString(),
    };
    const ctx = {params: Promise.resolve({provider: 'muse'})};
    const submit = (body: object) => ingestPush(new NextRequest('http://localhost/api/news/ingest/muse', {
@@ -182,13 +182,45 @@ async function main(){
    assert.equal((await submit({...event, eventId: suffix + '-other', url: 'https://example.org/news/' + suffix})).status, 201);
    await assert.rejects(storeNewsPush('muse', {...event, url: 'https://127.0.0.1/news'}), {status: 400});
    await assert.rejects(storeNewsPush('muse', {...event, url: 'http://example.com/news'}), {status: 400});
-   const pushed = await loadPublicNewsPush('zh-CN');
+   const pushed = await loadPublicNewsPush();
    assert.ok(pushed.revision);
    assert.ok(pushed.headlines.some(item => item.url === 'https://example.org/news/' + suffix));
    const headline = pushed.headlines.find(item => item.url === 'https://example.com/push/' + suffix)!;
    assert.ok(headline);
-   assert.ok(!(await loadPublicNewsPush('en-US')).headlines.some(item => item.title === event.title));
+   assert.ok((await loadPublicNewsPush('en-US')).headlines.some(item => item.title === event.title));
    assert.equal(mergePublicNewsPush({...snapshot, headlines: [headline]}, pushed).headlines.filter(item => item.url === headline.url).length, 1);
+
+   const trustedRequest = await request(users[0], 'zh-CN');
+   const normalDuplicate = {...snapshot.headlines[0], url: headline.url};
+   const testSnapshot = {...snapshot, headlines: [normalDuplicate], fetchedAt: new Date().toISOString()};
+   await prisma.newsSearchCache.update({where: {cacheKey: keys[0]}, data: {resultJson: JSON.stringify(testSnapshot)}});
+   const assertPinned = (data: HomeNewsResponse) => {
+    assert.ok(data.sources.some(source => source.id === AGENT_PUSH_SOURCE_ID && source.nameZh === '智能体推送'));
+    assert.ok(data.stories.length >= 2 && data.stories.slice(0, 2).every(story => story.isHot && story.headline.sourceId === AGENT_PUSH_SOURCE_ID));
+    assert.equal(data.stories.filter(story => story.headline.url === headline.url).length, 1);
+    assert.ok(data.sourceHeadlines?.[AGENT_PUSH_SOURCE_ID].some(item => item.url === headline.url));
+   };
+   const response = await home(trustedRequest);
+   assert.equal(response.status, 200);
+   assertPinned(await response.json());
+   const searched = await home(new NextRequest(trustedRequest.url + '&source=' + AGENT_PUSH_SOURCE_ID + '&keyword=' + encodeURIComponent(suffix), {headers: trustedRequest.headers}));
+   assert.equal(searched.status, 200);
+   assert.ok((await searched.json()).headlines.some((item: {url: string}) => item.url === headline.url));
+   const dw = RSS_SOURCE_CATALOG.find(source => source.id === 'dw-news')!;
+   const oldFeedUrl = dw.feedUrlZh;
+   try {
+    dw.feedUrlZh = 'https://127.0.0.1/not-a-feed';
+    const headers = new Headers(trustedRequest.headers);
+    headers.set('origin', 'http://localhost');
+    headers.set('x-forwarded-for', '192.0.2.' + (1 + Number.parseInt(suffix.slice(0, 2), 16) % 200));
+    const refreshed = await refresh(new NextRequest(trustedRequest.url, {method: 'POST', headers}));
+    assert.equal(refreshed.status, 200);
+    const refreshedData = await refreshed.json();
+    assert.equal(refreshedData.stale, true);
+    assertPinned(refreshedData);
+   } finally {
+    dw.feedUrlZh = oldFeedUrl;
+   }
 
    assert.equal((await configurePush(await settingsRequest(admin.id, 'muse', rotated))).status, 200);
    await assert.rejects(authenticateNewsPush('muse', 'Bearer ' + token), {status: 401});
@@ -196,7 +228,7 @@ async function main(){
    assert.equal((await configurePush(await settingsRequest(admin.id, 'muse', null))).status, 200);
    await assert.rejects(authenticateNewsPush('muse', 'Bearer ' + rotated), {status: 404});
    assert.equal(await authenticateNewsPush('dot', 'Bearer ' + dotToken), 'dot');
-   assert.ok(!(await loadPublicNewsPush('zh-CN')).headlines.some(item => item.title === event.title));
+   assert.ok(!(await loadPublicNewsPush()).headlines.some(item => item.title === event.title));
   } finally {
    await prisma.$transaction([
     prisma.newsPushProviderSetting.deleteMany({where: {provider: {in: ['muse', 'dot']}}}),
