@@ -242,7 +242,7 @@ async function main(){
    keys.push('news-push:dot:' + crypto.createHash('sha256').update(dotId).digest('hex'));
    const direct = await ingestPush(new NextRequest('http://localhost/api/news/ingest/dot', {
     method: 'POST', headers: {authorization: 'Bearer ' + dotToken, 'content-type': 'application/json'},
-    body: JSON.stringify({...event, eventId: dotId, url: 'https://example.org/dot/' + suffix, content, imageBase64}),
+    body: JSON.stringify({...event, eventId: dotId, title: 'Dot library fixture ' + suffix, url: 'https://example.org/dot/' + suffix, content, imageBase64}),
    }), {params: Promise.resolve({provider: 'dot'})});
    assert.equal(direct.status, 201);
    assert.deepEqual(await direct.json(), {
@@ -286,7 +286,9 @@ async function main(){
    assert.equal((await configurePush(await settingsRequest(admin.id, 'muse', null))).status, 200);
    await assert.rejects(authenticateNewsPush('muse', 'Bearer ' + rotated), {status: 404});
    assert.equal(await authenticateNewsPush('dot', 'Bearer ' + dotToken), 'dot');
-   assert.ok(!(await loadPublicNewsPush()).headlines.some(item => item.title === event.title));
+   const remainingPushes = await loadPublicNewsPush();
+   assert.ok(!remainingPushes.headlines.some(item => item.url === headline.url));
+   assert.ok(remainingPushes.headlines.some(item => item.url === 'https://example.org/dot/' + suffix));
    assert.equal((await pushedImage(new Request(imagePath), imageContext)).status, 404);
    assert.equal((await parse(event.url, cookie)).status, 404);
   } finally {
