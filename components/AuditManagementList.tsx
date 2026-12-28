@@ -261,7 +261,7 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
                 key={audit.id}
                 className="flex flex-col md:flex-row md:items-center justify-between gap-4 transition"
              >
-                <div className="space-y-1 md:max-w-2xl">
+                <div className="min-w-0 space-y-1 [overflow-wrap:anywhere] md:max-w-2xl">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="ui-badge text-[var(--color-link)] bg-[var(--color-primary-soft)]">
                       {t('myAudits.thinking', undefined, { depth: getDepthLabel(audit.reasoningDepth) })}
