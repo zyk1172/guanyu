@@ -63,6 +63,17 @@ function NewsCard({ story, onOpen }: { story: HomeNewsStory; onOpen: () => void 
   </article>;
 }
 
+function NewsFeedSkeleton({ compact }: { compact: boolean }) {
+  return <div className="news-card-grid news-feed-placeholder" data-compact={compact} aria-hidden="true">
+    {Array.from({ length: compact ? 3 : 12 }, (_, index) => (
+      <div key={index} className="news-card-surface news-card-skeleton">
+        <span className="news-card-photo news-card-skeleton-photo" />
+        <span className="news-card-skeleton-copy" />
+      </div>
+    ))}
+  </div>;
+}
+
 function NewsDetail({ story, close, analyze, disabled, active, cost, asOf, signedIn }: {
   story: HomeNewsStory; close: () => void; analyze: () => void;
   disabled: boolean; active: boolean; cost: number | null; asOf: string; signedIn: boolean;
@@ -284,6 +295,22 @@ function NewsFeed({ onSelect, busy, canAnalyze, cost, identity, signedIn }: Feed
       .sort((a, b) => (Date.parse(b.latestAt) || 0) - (Date.parse(a.latestAt) || 0))
       .filter((story, index, rows) => rows.findIndex(row => row.headline.url === story.headline.url) === index);
   const visibleStories = stories.slice(0, limit);
+  const initialPending = !data && (initialLoad !== 'ready' || refreshing);
+  const awaitingResults = archive.keyword ? archive.loading && !archive.headlines : initialPending;
+  const fetchedAt = data ? Date.parse(data.fetchedAt) : NaN;
+  const lastUpdated = Number.isFinite(fetchedAt)
+    ? new Intl.DateTimeFormat(language, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(fetchedAt)
+    : '';
+  let feedStatus = lastUpdated ? (zh ? `新闻更新于 ${lastUpdated}` : `News updated ${lastUpdated}`) : '';
+  if (archive.keyword) {
+    feedStatus = archive.loading
+      ? (zh ? `正在搜索近 7 天的报道 · “${archive.keyword}”` : `Searching the past 7 days for “${archive.keyword}”…`)
+      : (zh ? `近 7 天的报道 · “${archive.keyword}”` : `Reports from the past 7 days · “${archive.keyword}”`);
+  } else if (initialPending) {
+    feedStatus = zh ? '正在同步新闻与热点…' : 'Loading news and topic coverage…';
+  } else if (refreshing) {
+    feedStatus = zh ? '正在刷新新闻…' : 'Refreshing news…';
+  }
   async function analyze(story:HomeNewsStory){if(choosing.current||busy)return;choosing.current=true;setActive(story.id);try{await onSelect({title:story.headline.title,url:story.headline.url,source:story.headline.publisherName || story.headline.sourceName,snippet:story.headline.summary||'',publishedAt:newsDate(story.headline.publishedAt),provider:'rss',pushRef:story.headline.pushRef})}finally{choosing.current=false;setActive('')}}
   return <section className="home-news" aria-label={zh?'RSS 新闻推荐':'RSS news recommendations'}>
     <div className="news-feed-toolbar">
@@ -313,26 +340,35 @@ function NewsFeed({ onSelect, busy, canAnalyze, cost, identity, signedIn }: Feed
       if (term && term === archive.keyword) archive.retry();
       else archive.setKeyword(term);
     }} onClose={closeArchive} />}
-    {archive.error && <div role="alert" className="news-feed-notice">{zh ? '新闻源搜索失败' : 'Archive unavailable'}
-      <Button onClick={archive.retry}>{zh ? '重试' : 'Retry'}</Button></div>}
-    {error&&<div role="alert" className="motion-feedback news-feed-notice"><p>{error}</p><Button busy={refreshing} onClick={() => void load(true)}>{zh?'重试':'Retry'}</Button></div>}
-    {archive.error ? null : archive.loading || (initialLoad==='loading' && !data) ?<p role="status" className="news-feed-loading">{zh?'正在同步新闻与热点…':'Loading news and topic coverage…'}</p>:stories.length?<>
-      <div className="news-card-grid">
-        {visibleStories.map(story => <NewsCard key={story.headline.id} story={story} onOpen={() => setSelected(story)} />)}
-      </div>
-      {selected && <NewsDetail story={selected} asOf={data?.fetchedAt || ''} cost={cost} signedIn={signedIn}
-        close={() => setSelected(null)} active={active === selected.id}
-        disabled={busy || !!active || !identity || (signedIn && !canAnalyze)}
-        analyze={() => {
-          const story = selected;
-          setSelected(null);
-          void analyze(story);
-        }} />}
-      {stories.length > columns * 4 && <div className="news-feed-more">
-        <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          {expanded ? (zh ? '收起' : 'Show less') : (zh ? '查看更多报道' : 'More reports')}
-        </Button>
-      </div>}
-    </>:initialLoad==='ready'&&!error?<p role="status" className="motion-feedback news-feed-notice">{zh?'当前筛选下暂无报道。可以切换“最新”、选择其他新闻源，或搜索关键词。':'No reports match these filters. Try Latest, another source, or a keyword search.'}</p>:null}
+    <p role="status" className="news-feed-status">{feedStatus}</p>
+    {archive.error && <div role="alert" className="news-feed-notice">
+      <p>{zh ? '新闻源搜索失败' : 'Archive unavailable'}</p>
+      <Button onClick={archive.retry}>{zh ? '重试' : 'Retry'}</Button>
+    </div>}
+    {error && <div role="alert" className="news-feed-notice"><p>{error}</p><Button busy={refreshing} onClick={() => void load(true)}>{zh ? '重试' : 'Retry'}</Button></div>}
+    <div aria-busy={awaitingResults || refreshing || archive.loading}>
+      {awaitingResults ? <NewsFeedSkeleton compact={!!archive.keyword} /> : stories.length > 0 ? <>
+        <div className="news-card-grid">
+          {visibleStories.map(story => <NewsCard key={story.headline.id} story={story} onOpen={() => setSelected(story)} />)}
+        </div>
+        {stories.length > columns * 4 && <div className="news-feed-more">
+          <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? (zh ? '收起' : 'Show less') : (zh ? '查看更多报道' : 'More reports')}
+          </Button>
+        </div>}
+      </> : !archive.error && (data || !error) && <p className="news-feed-notice">
+        {archive.keyword
+          ? (zh ? '近 7 天没有找到匹配报道。试试其他关键词或新闻源。' : 'No matching reports from the past 7 days. Try another keyword or news source.')
+          : (zh ? '当前筛选下暂无报道。可以切换“最新”、选择其他新闻源，或搜索关键词。' : 'No reports match these filters. Try Latest, another source, or a keyword search.')}
+      </p>}
+    </div>
+    {selected && <NewsDetail story={selected} asOf={data?.fetchedAt || ''} cost={cost} signedIn={signedIn}
+      close={() => setSelected(null)} active={active === selected.id}
+      disabled={busy || !!active || !identity || (signedIn && !canAnalyze)}
+      analyze={() => {
+        const story = selected;
+        setSelected(null);
+        void analyze(story);
+      }} />}
   </section>;
 }

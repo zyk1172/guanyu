@@ -249,6 +249,6 @@ export default function AccountProfile({ onEmailVerified }: { onEmailVerified: (
     </Panel>
     {profile.emailVerified && <p className="text-xs text-[var(--color-text-muted)] lg:col-span-full">{text('没有设置过密码？可以通过', 'No password yet? Use ')}<Link className="text-[var(--color-link)] underline" href="/forgot-password">{text('邮箱找回／设置密码', 'email recovery to set one')}</Link>。</p>}
     {error && <p role="alert" className="rounded-lg bg-[var(--color-surface-muted)] p-3 text-sm text-[var(--color-danger)] lg:col-span-full">{error}</p>}
-    {message && <p role="status" className="rounded-lg bg-[var(--color-primary-soft)] p-3 text-sm text-[var(--color-primary)] lg:col-span-full">{message}</p>}
+    {message && <p role="status" className="rounded-lg bg-[var(--color-primary-soft)] p-3 text-sm text-[var(--color-on-primary-soft)] lg:col-span-full">{message}</p>}
   </section>;
 }

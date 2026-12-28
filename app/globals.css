@@ -9,13 +9,14 @@ html[data-theme="newspaper"] {
   --color-surface-muted: #f3f6f8;
   --color-text: #142d36;
   --color-text-muted: #536974;
-  --color-text-subtle: #637985;
+  --color-text-subtle: #596e7b;
   --color-border: #dce5e9;
   --color-border-strong: #bbcbd2;
   --color-primary: #087b69;
   --color-on-primary: #ffffff;
   --color-primary-hover: #066455;
   --color-primary-soft: #e5f3ef;
+  --color-on-primary-soft: var(--color-primary);
   --color-accent: #087b69;
   --color-danger: #b43838;
   --color-warning: #926116;
@@ -24,7 +25,7 @@ html[data-theme="newspaper"] {
   --color-card: #ffffff;
   --color-card-hover: #f2f8f6;
   --color-input-bg: #ffffff;
-  --color-input-border: #cbd8df;
+  --color-input-border: #778b96;
   --color-link: #087b69;
   --color-publisher: #3473a5;
   --color-chart-default: #66707a;
@@ -51,7 +52,7 @@ html[data-theme="night"] {
   --color-surface-muted: #1d2530;
   --color-text: #e6edf3;
   --color-text-muted: #a8b2bd;
-  --color-text-subtle: #7f8a96;
+  --color-text-subtle: #8c98a5;
   --color-border: #2a333d;
   --color-border-strong: #3a4652;
   --color-primary: #4bd3b2;
@@ -66,7 +67,7 @@ html[data-theme="night"] {
   --color-card: #171d24;
   --color-card-hover: #202935;
   --color-input-bg: #111821;
-  --color-input-border: #34404c;
+  --color-input-border: #697989;
   --color-link: #76e6cb;
   --color-publisher: #92ccfa;
   --color-chart-default: #7f8fa3;
@@ -90,7 +91,7 @@ html[data-theme="kids"] {
   --color-surface: #ffffff;
   --color-surface-muted: #eef7ff;
   --color-text: #243040;
-  --color-text-muted: #64748b;
+  --color-text-muted: #56677d;
   --color-text-subtle: #596f87;
   --color-border: #dbeafe;
   --color-border-strong: #b9dcff;
@@ -98,6 +99,7 @@ html[data-theme="kids"] {
   --color-primary-hover: #1d4ed8;
   --color-on-primary: #ffffff;
   --color-primary-soft: #dbeafe;
+  --color-on-primary-soft: #1d4ed8;
   --color-accent: #f1b744;
   --color-danger: #b43737;
   --color-warning: #8b5b12;
@@ -106,8 +108,8 @@ html[data-theme="kids"] {
   --color-card: #ffffff;
   --color-card-hover: #f3f9ff;
   --color-input-bg: #ffffff;
-  --color-input-border: #bfdbfe;
-  --color-link: #2563eb;
+  --color-input-border: #7288a7;
+  --color-link: #1d4ed8;
   --color-publisher: #396eb0;
   --color-chart-default: #5f7ea7;
   --color-chart-risk: #dc6262;
@@ -341,7 +343,7 @@ html[data-theme] code {
   .reading-navigation { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--color-border); }
   .reading-navigation a { flex-shrink: 0; min-height: 36px; padding: 8px 12px; border-left: 2px solid transparent; overflow-wrap: anywhere; font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--color-text-muted); }
   .reading-navigation a:hover { color: var(--color-primary); background: var(--color-surface-muted); }
-  .reading-navigation a[aria-current="location"] { color: var(--color-primary); background: var(--color-primary-soft); border-left-color: var(--color-primary); font-weight: 700; }
+  .reading-navigation a[aria-current="location"] { color: var(--color-on-primary-soft); background: var(--color-primary-soft); border-left-color: var(--color-primary); font-weight: 700; }
 }
 .report-layers, .report-pairs, .report-parties, .report-rows, .report-chart-pair { font-size: calc(15px * var(--guanyu-body-scale)); line-height: 1.8; }
 .report-layers, .report-chart-pair { display: grid; gap: 20px; }
