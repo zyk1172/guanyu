@@ -1,4 +1,7 @@
-import { authenticateNewsPush, loadPublicNewsPush, mergePublicNewsPush, storeNewsPush } from '../lib/news-push';
+import { loadPublicNewsPush, mergePublicNewsPush, storeNewsPush } from '../lib/news-push';
+import { authenticateNewsPush } from '../lib/news-push-settings';
+import { PATCH as configurePush } from '../app/api/admin/news-push/route';
+import { POST as ingestPush } from '../app/api/news/ingest/[provider]/route';
 import { archiveNews, searchArchive } from '../lib/home-news-history';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -137,34 +140,68 @@ async function main(){
   assert.equal((await readHomeSnapshot(leaseKey))?.data.fetchedAt, new Date(previousHour).toISOString());
   await assert.rejects(refreshHomeSnapshot(leaseKey, contexts[0].sources, 'zh-CN', async () => snapshot), FeedRefreshingError);
   assert.equal(await prisma.audit.count({where:{userId:{in:users}}}),0);assert.equal(await prisma.pointTransaction.count({where:{userId:{in:users}}}),0);
-  const museToken = process.env.GUANYU_NEWS_PUSH_MUSE_TOKEN;
-  const museHosts = process.env.GUANYU_NEWS_PUSH_MUSE_HOSTS;
+  const previous = await prisma.newsPushProviderSetting.findMany({where: {provider: {in: ['muse', 'dot']}}});
+  const admin = await prisma.user.create({data: {email: 'push-admin-' + suffix + '@example.test', password: '!passwordless', role: 'super_admin'}});
+  users.push(admin.id);
+  const settingsRequest = async (id: string, provider: string, token: string | null) => new NextRequest('http://localhost/api/admin/news-push', {
+    method: 'PATCH',
+    headers: {origin: 'http://localhost', 'content-type': 'application/json',
+     cookie: 'next-auth.session-token=' + await encode({secret: process.env.NEXTAUTH_SECRET!, token: {id, sessionVersion: 1}})},
+    body: JSON.stringify({provider, token}),
+  });
   try {
-   const token = crypto.randomUUID();
-   process.env.GUANYU_NEWS_PUSH_MUSE_TOKEN = token;
-   process.env.GUANYU_NEWS_PUSH_MUSE_HOSTS = 'news.example';
-   assert.throws(() => authenticateNewsPush('muse', 'Bearer invalid'));
-   const authorized = authenticateNewsPush('muse', 'Bearer ' + token);
+   const token = crypto.randomBytes(32).toString('hex');
+   const rotated = crypto.randomBytes(32).toString('hex');
+   const dotToken = crypto.randomBytes(32).toString('hex');
+   assert.equal((await configurePush(await settingsRequest(users[0], 'muse', token))).status, 403);
+   const status = await configurePush(await settingsRequest(admin.id, 'muse', token));
+   assert.equal(status.status, 200);
+   assert.deepEqual(await status.json(), {provider: 'muse', enabled: true});
+   const dotStatus = await configurePush(await settingsRequest(admin.id, 'dot', dotToken));
+   assert.equal(dotStatus.status, 200);
+   assert.equal(await authenticateNewsPush('muse', 'Bearer ' + token), 'muse');
+   assert.equal(await authenticateNewsPush('dot', 'Bearer ' + dotToken), 'dot');
+   await assert.rejects(authenticateNewsPush('dot', 'Bearer ' + token), {status: 401});
+   const record = await prisma.newsPushProviderSetting.findUniqueOrThrow({where: {provider: 'muse'}});
+   assert.notEqual(record.tokenHash, token);
+
    const event = {
     eventId: suffix, publisher: 'Fixture Publisher', title: 'Fixture pushed article ' + suffix,
-    url: 'https://news.example/push/' + suffix + '?utm_source=muse',
+    url: 'https://example.com/push/' + suffix + '?utm_source=muse',
     language: 'zh-CN', publishedAt: new Date().toISOString(),
    };
-   keys.push('news-push:muse:' + crypto.createHash('sha256').update(suffix).digest('hex'));
-   assert.equal(await storeNewsPush(authorized.provider, authorized.hosts, event), true);
-   assert.equal(await storeNewsPush(authorized.provider, authorized.hosts, event), false);
+   const ctx = {params: Promise.resolve({provider: 'muse'})};
+   const submit = (body: object) => ingestPush(new NextRequest('http://localhost/api/news/ingest/muse', {
+    method: 'POST', headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'}, body: JSON.stringify(body),
+   }), ctx);
+   keys.push(...[suffix, suffix + '-other'].map(id => 'news-push:muse:' + crypto.createHash('sha256').update(id).digest('hex')));
+   assert.equal((await submit(event)).status, 201);
+   const duplicate = await submit(event);
+   assert.equal(duplicate.status, 200);
+   assert.equal((await duplicate.json()).duplicate, true);
+   assert.equal((await submit({...event, eventId: suffix + '-other', url: 'https://example.org/news/' + suffix})).status, 201);
+   await assert.rejects(storeNewsPush('muse', {...event, url: 'https://127.0.0.1/news'}), {status: 400});
+   await assert.rejects(storeNewsPush('muse', {...event, url: 'http://example.com/news'}), {status: 400});
    const pushed = await loadPublicNewsPush('zh-CN');
    assert.ok(pushed.revision);
-   const headline = pushed.headlines.find(item => item.title === event.title)!;
+   assert.ok(pushed.headlines.some(item => item.url === 'https://example.org/news/' + suffix));
+   const headline = pushed.headlines.find(item => item.url === 'https://example.com/push/' + suffix)!;
    assert.ok(headline);
-   assert.equal(headline.url, 'https://news.example/push/' + suffix);
    assert.ok(!(await loadPublicNewsPush('en-US')).headlines.some(item => item.title === event.title));
-   assert.equal(mergePublicNewsPush({ ...snapshot, headlines: [headline] }, pushed).headlines.filter(item => item.url === headline.url).length, 1);
+   assert.equal(mergePublicNewsPush({...snapshot, headlines: [headline]}, pushed).headlines.filter(item => item.url === headline.url).length, 1);
+
+   assert.equal((await configurePush(await settingsRequest(admin.id, 'muse', rotated))).status, 200);
+   await assert.rejects(authenticateNewsPush('muse', 'Bearer ' + token), {status: 401});
+   assert.equal(await authenticateNewsPush('muse', 'Bearer ' + rotated), 'muse');
+   assert.equal((await configurePush(await settingsRequest(admin.id, 'muse', null))).status, 200);
+   await assert.rejects(authenticateNewsPush('muse', 'Bearer ' + rotated), {status: 404});
+   assert.equal(await authenticateNewsPush('dot', 'Bearer ' + dotToken), 'dot');
+   assert.ok(!(await loadPublicNewsPush('zh-CN')).headlines.some(item => item.title === event.title));
   } finally {
-   if (museToken === undefined) delete process.env.GUANYU_NEWS_PUSH_MUSE_TOKEN;
-   else process.env.GUANYU_NEWS_PUSH_MUSE_TOKEN = museToken;
-   if (museHosts === undefined) delete process.env.GUANYU_NEWS_PUSH_MUSE_HOSTS;
-   else process.env.GUANYU_NEWS_PUSH_MUSE_HOSTS = museHosts;
+   await prisma.$transaction([
+    prisma.newsPushProviderSetting.deleteMany({where: {provider: {in: ['muse', 'dot']}}}),
+    ...(previous.length ? [prisma.newsPushProviderSetting.createMany({data: previous})] : []),
+   ]);
   }
   console.log('Home news smoke passed: personal-source isolation, anonymous scope, locale-safe catalog, conditional reads, hourly freshness and stale-on-error retention, concurrent refresh and superseded lease protection, future dates, signed image boundary and no model/report/credit side effects.');
  }finally{await prisma.newsHeadlineHistory.deleteMany({where:{headline:{contains:suffix}}});await prisma.newsSearchCache.deleteMany({where:{cacheKey:{in:keys}}});await prisma.user.deleteMany({where:{id:{in:users}}});await prisma.$disconnect()}

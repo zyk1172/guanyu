@@ -1,15 +1,15 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { prisma } from './prisma';
 import { AccessError } from './access';
-import { crawlUrl } from './article-crawl-policy';
+import { getNewsPushStates, type NewsPushProvider } from './news-push-settings';
+import { assertPublicOutboundUrl, UnsafeOutboundUrlError } from './safe-outbound';
 import { publisherKey, storyUrl } from './home-news-core';
 import { HOME_NEWS_RETENTION_MS, type HomeHeadline } from './home-news-types';
 import type { RssSource } from './rss-service';
 import type { Snapshot } from './home-news-service';
 
 const providers = { muse: 'Muse', dot: 'Dot' } as const;
-type Provider = keyof typeof providers;
 const languages = ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'de-DE', 'it-IT'] as const;
 const eventSchema = z.object({
   eventId: z.string().trim().min(1).max(200),
@@ -21,31 +21,19 @@ const eventSchema = z.object({
   summary: z.string().trim().max(360).optional(),
 }).strict();
 
-function config(provider: Provider) {
-  const prefix = 'GUANYU_NEWS_PUSH_' + provider.toUpperCase();
-  const token = process.env[prefix + '_TOKEN']?.trim();
-  const hosts = new Set((process.env[prefix + '_HOSTS'] || '').split(',').map(host => host.trim().toLowerCase()).filter(Boolean));
-  return token && token.length >= 32 && hosts.size ? { token, hosts } : null;
-}
-
 function hash(value: string) {
   return createHash('sha256').update(value).digest('hex');
 }
 
-function isProvider(value: string): value is Provider {
-  return Object.hasOwn(providers, value);
-}
-
-export function authenticateNewsPush(provider: string, authorization: string | null) {
-  if (!isProvider(provider)) throw new AccessError('来源未启用。', 404);
-  const settings = config(provider);
-  if (!settings) throw new AccessError('来源未启用。', 404);
-  const expected = Buffer.from('Bearer ' + settings.token);
-  const supplied = Buffer.from(authorization || '');
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-    throw new AccessError('推送鉴权失败。', 401);
+function newsLink(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password) return null;
+    url.hash = '';
+    return url;
+  } catch {
+    return null;
   }
-  return { provider, hosts: settings.hosts };
 }
 
 export async function readPushBody(request: Request) {
@@ -70,12 +58,20 @@ export async function readPushBody(request: Request) {
   }
 }
 
-export async function storeNewsPush(provider: Provider, hosts: Set<string>, body: unknown) {
+export async function storeNewsPush(provider: NewsPushProvider, body: unknown) {
   const input = eventSchema.parse(body);
-  const url = crawlUrl(input.url, hosts);
+  const url = newsLink(input.url);
   const publishedAt = new Date(input.publishedAt);
   if (!url || publishedAt.getTime() > Date.now() + 300_000 || publishedAt.getTime() <= Date.now() - HOME_NEWS_RETENTION_MS) {
-    throw new AccessError('原文链接或发布时间不符合来源设置。');
+    throw new AccessError('请提供公开 HTTPS 新闻链接和有效的近期发布时间。');
+  }
+  try {
+    await assertPublicOutboundUrl(url.href, { requireHttps: true, timeoutMs: 2500 });
+  } catch (error) {
+    if (error instanceof UnsafeOutboundUrlError || /ENOTFOUND|EAI_NONAME/.test(String(error))) {
+      throw new AccessError('原文链接必须指向可解析的公网地址。');
+    }
+    throw new AccessError('暂时无法校验原文地址，请稍后重试。', 503);
   }
   const sourceId = 'push-' + provider;
   const canonical = storyUrl(url.href);
@@ -104,9 +100,11 @@ export async function storeNewsPush(provider: Provider, hosts: Set<string>, body
 }
 
 export async function loadPublicNewsPush(language: string) {
-  const batches = await Promise.allSettled((Object.keys(providers) as Provider[]).map(async provider => {
-    const settings = config(provider);
-    if (!settings) return null;
+  const states = await getNewsPushStates().catch(() => {
+    console.warn('[news-push] could not read provider settings');
+    return [];
+  });
+  const batches = await Promise.allSettled(states.filter(state => state.enabled).map(async ({ provider }) => {
     const id = 'push-' + provider;
     const source: RssSource = {
       id, name: providers[provider], nameZh: providers[provider], region: 'push', country: '',
@@ -124,7 +122,7 @@ export async function loadPublicNewsPush(language: string) {
     const records = rows.flatMap(row => {
       if (!row.resultJson) return [];
       const { headline } = JSON.parse(row.resultJson) as { headline: HomeHeadline };
-      return crawlUrl(headline.url, settings.hosts) ? [{ ...row, headline }] : [];
+      return newsLink(headline.url) ? [{ ...row, headline }] : [];
     });
     return { source, records };
   }));

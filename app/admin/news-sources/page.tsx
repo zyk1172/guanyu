@@ -3,6 +3,8 @@ import { revalidatePath } from 'next/cache';
 import { AccessError, reserveAccessAttempt } from '@/lib/access';
 import { runNewsCrawl } from '@/lib/news-crawl-worker';
 import CrawlRunButton from './CrawlRunButton';
+import NewsPushSettings from './NewsPushSettings';
+import { getNewsPushStates } from '@/lib/news-push-settings';
 import { getArticleCrawlHealth } from '@/lib/article-crawl';
 import { requireAdminPage } from '@/lib/page-auth';
 import { getAdminRssSources, getRssHealth } from '@/lib/rss-service';
@@ -51,14 +53,16 @@ async function runCollection() {
 
 export default async function NewsSourceHealthPage() {
   await requireAdminPage();
-  const [chinese, english, crawl] = await Promise.all([
+  const [chinese, english, crawl, push] = await Promise.all([
     getAdminRssSources('zh-CN').then(getRssHealth),
     getAdminRssSources('en-US').then(getRssHealth),
     getArticleCrawlHealth(),
+    getNewsPushStates(),
   ]);
   return <main className="mx-auto max-w-5xl space-y-8 px-4 py-8">
     <Link href="/admin">返回管理</Link>
-    <h1 className="text-2xl font-semibold">新闻源状态</h1>
+    <h1 className="text-2xl font-semibold">新闻源与推送</h1>
+    <NewsPushSettings states={push} />
     {([['中文订阅', chinese], ['英文订阅', english]] as const).map(([title, sources]) =>
       <section className="space-y-3" key={title}>
         <h2 className="text-lg font-semibold">{title}</h2>
