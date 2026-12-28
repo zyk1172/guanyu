@@ -54,7 +54,9 @@ jobs:
         env:
           CRON_SECRET: ${{ secrets.GUANYU_NEWS_CRON_SECRET }}
         run: |
-          if [[ -n "$CRON_SECRET" ]]; then
-            curl --fail --silent --show-error --max-time 90 \
-              --header "Authorization: Bearer $CRON_SECRET" "${SITE_URL%/}/api/cron/news-crawl"
+          if [[ -z "$CRON_SECRET" ]]; then
+            echo "Hourly article collection skipped: GUANYU_NEWS_CRON_SECRET is not configured. Vercel has a daily fallback."
+            exit 0
           fi
+          curl --fail --silent --show-error --max-time 90 \
+            --header "Authorization: Bearer $CRON_SECRET" "${SITE_URL%/}/api/cron/news-crawl"

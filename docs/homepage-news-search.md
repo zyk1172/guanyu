@@ -125,3 +125,11 @@ Muse 和 Dot 使用同一个观隅接口 `POST /api/news/ingest/<muse|dot>`。�
 `GUANYU_ARTICLE_CRAWL_HOSTS` 启用许可域名；可用 `GUANYU_ARTICLE_CRAWL_LIMITS_JSON` 按域名设置许可路径前缀、每小时 1–3 次正文请求、请求间隔 1–5 秒。例如 `{"news.example.org":{"pathPrefixes":["/articles/"],"maxArticlesPerHour":2,"delayMs":1500}}`。每批最多 6 个域名，优先尝试热点，正文缓存 24 小时。后台遵循 robots.txt 和访问限制，按 `Retry-After` 退避。将另有正文分析使用许可的域名填入 `GUANYU_ARTICLE_MODEL_HOSTS`，即可让用户主动发起的链接分析复用其预采集缓存。
 
 Docker/QNAP 使用镜像的后台调度。Vercel 可在同仓库 GitHub Actions 中设置 secret `GUANYU_NEWS_CRON_SECRET`，值与目标部署的 `CRON_SECRET` 一致。现有小时预热随后调用鉴权的 `GET /api/cron/news-crawl`。其他调度器可向该地址提供 `Authorization: Bearer <CRON_SECRET>`。
+
+### 定时采集诊断
+
+Vercel 使用现有 `CRON_SECRET` 执行每日兜底。需要随小时预热额外运行时，在 GitHub Actions 配置 `GUANYU_NEWS_CRON_SECRET`。工作流会明确标记凭据缺失导致的跳过。管理员可在「新闻源状态」手动运行一批，查看尝试次数和缓存数量，沿用同一小时锁、发布者限流和访问规则。
+
+如需采集已授权但未加入首页的官方发布源，可设置 `GUANYU_ARTICLE_CRAWL_FEED_IDS` 为逗号分隔的目录来源 ID，仍需同时设置对应的 `GUANYU_ARTICLE_CRAWL_HOSTS` 和路径许可。比如 `gov-uk-news` 配合 `www.gov.uk` 与 `/government/news/`。GOV.UK 原创公开内容适用 [开放政府许可 v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)，另有标注的内容按其单独条款处理，保留发布者与原文出处。
+
+[复制 Muse / Dot 推送提示词](muse-dot-news-push.md)。
