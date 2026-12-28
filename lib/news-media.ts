@@ -95,16 +95,34 @@ export function coverFromHtml(html: string, url: string) {
   return values.slice(0, 4);
 }
 
-export async function fetchNewsThumbnail(ticket: ImageTicket, options: { request?: RequestImage; now?: number; original?: boolean } = {}) {
+export async function renderNewsImage(bytes: Buffer, original = false) {
+  const raster = bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
+    || bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    || /^GIF8[79]a/.test(bytes.subarray(0, 6).toString('ascii'))
+    || (bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP')
+    || (bytes.subarray(4, 8).toString('ascii') === 'ftyp' && /avif|avis/.test(bytes.subarray(8, 32).toString('ascii')));
+  if (!raster) throw new Error('not_raster_image');
+  const image = sharp(bytes, { limitInputPixels: 8_000_000, animated: false });
+  const metadata = await image.metadata();
+  if (!['jpeg','png','webp','avif','heif','gif'].includes(metadata.format || '') || (metadata.width || 0) < 80 || (metadata.height || 0) < 50) throw new Error('not_news_image');
+  if (original) {
+    // Preserve the article aspect ratio for print and strip EXIF/XMP, including source URLs.
+    return image.rotate().resize({ width: 1200, height: 900, fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: 'white' }).jpeg({ quality: 86 }).toBuffer();
+  }
+  return image.rotate().resize({ width: 640, height: 360, fit: 'cover', withoutEnlargement: true }).webp({ quality: 78 }).toBuffer();
+}
+
+export async function fetchNewsThumbnail(ticket: ImageTicket, options: { request?: RequestImage; now?: number; original?: boolean; allowArticleFallback?: boolean } = {}) {
   const request = options.request || safeOutboundRequest, deadline = Date.now() + 12_000;
   const fetch = async (input: string, isImage: boolean) => {
     let url = input;
     for (let redirects = 0; redirects <= 3; redirects++) {
       const remaining = deadline - Date.now();if (remaining <= 0) throw new Error('image_timeout');
-      const response = await request(url, { timeoutMs: Math.min(isImage ? 4_000 : 5_000, remaining), maxBytes: isImage ? 2500000 : 1200000, headers: { 'User-Agent': 'Guanyu-News-Preview/1.0', Accept: isImage ? 'image/avif,image/webp,image/png,image/jpeg' : 'text/html,application/xhtml+xml' } });
+      const response = await request(url, { timeoutMs: Math.min(isImage ? 4_000 : 5_000, remaining), maxBytes: isImage ? 2500000 : 1200000, requireHttps: options.allowArticleFallback === false, headers: { 'User-Agent': 'Guanyu-News-Preview/1.0', Accept: isImage ? 'image/avif,image/webp,image/png,image/jpeg' : 'text/html,application/xhtml+xml' } });
       if ([301,302,303,307,308].includes(response.status)) {
         const next = newsImageUrl(response.headers.get('location'), url);
-        if (!next || redirects === 3) throw new Error('image_redirect');url = next;continue;
+        if (!next || redirects === 3 || (options.allowArticleFallback === false && !next.startsWith('https://'))) throw new Error('image_redirect');url = next;continue;
       }
       if (response.status !== 200) throw new Error('image_unavailable');
       return { ...response, url };
@@ -115,19 +133,9 @@ export async function fetchNewsThumbnail(ticket: ImageTicket, options: { request
     const response = await fetch(url, true);
     const type = response.headers.get('content-type') || '';
     if (type && !/^(?:image\/(?:jpeg|png|webp|avif|gif)|application\/octet-stream)(?:;|$)/i.test(type)) throw new Error('not_image');
-    const bytes=response.body;
-    const raster=bytes.subarray(0,3).equals(Buffer.from([255,216,255])) || bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) || /^GIF8[79]a/.test(bytes.subarray(0,6).toString('ascii')) || (bytes.subarray(0,4).toString('ascii')==='RIFF'&&bytes.subarray(8,12).toString('ascii')==='WEBP') || (bytes.subarray(4,8).toString('ascii')==='ftyp'&&/avif|avis/.test(bytes.subarray(8,32).toString('ascii')));
-    if(!raster)throw new Error('not_raster_image');
-    const image = sharp(response.body, { limitInputPixels: 8_000_000, animated: false });
-    const metadata = await image.metadata();
-    if (!['jpeg','png','webp','avif','heif','gif'].includes(metadata.format || '') || (metadata.width || 0) < 80 || (metadata.height || 0) < 50) throw new Error('not_news_image');
-    if (options.original) {
-      // Preserve the article aspect ratio for print and strip EXIF/XMP, including source URLs.
-      return image.rotate().resize({ width: 1200, height: 900, fit: 'inside', withoutEnlargement: true })
-        .flatten({ background: 'white' }).jpeg({ quality: 86 }).toBuffer();
-    }
-    return image.rotate().resize({ width: 640, height: 360, fit: 'cover', withoutEnlargement: true }).webp({ quality: 78 }).toBuffer();
+    return renderNewsImage(response.body, options.original);
   };
+  if (ticket.image && options.allowArticleFallback === false) return resize(ticket.image);
   if (ticket.image) { try { return await resize(ticket.image); } catch { /* Try the same article's declared cover, never an unrelated photo. */ } }
   const response = await fetch(ticket.article, false);
   if (!/^(?:text\/html|application\/xhtml\+xml)(?:;|$)/i.test(response.headers.get('content-type') || '')) throw new Error('not_html');

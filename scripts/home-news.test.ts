@@ -125,6 +125,19 @@ test('image loading validates raster type, limits redirects and preserves same-a
  assert.deepEqual(coverFromHtml('<meta property="og:image" content="/photo.jpg"><meta name="twitter:image" content="/logo.png">','https://news.example/article'),['https://news.example/photo.jpg']);
 });
 
+test('agent image URLs do not fall back to the publisher page or downgrade to HTTP', async () => {
+ const ticket = {article: 'https://publisher.example/news', image: 'https://images.example/news.png', expires: 0};
+ for (const status of [302, 404]) {
+  const visited: string[] = [];
+  await assert.rejects(fetchNewsThumbnail(ticket, {allowArticleFallback: false, request: async (url, options) => {
+   visited.push(String(url));
+   assert.equal(options?.requireHttps, true);
+   return {status, headers: new Headers({location: 'http://images.example/news.png'}), body: Buffer.alloc(0)};
+  }}));
+  assert.deepEqual(visited, [ticket.image]);
+ }
+});
+
 test('cover fallbacks use editorial images and skip unrelated page furniture', () => {
   const html = `<article>
     <div class="sharing"><img src="/large-qr.png"></div>

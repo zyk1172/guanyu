@@ -284,7 +284,7 @@ function NewsFeed({ onSelect, busy, canAnalyze, cost, identity, signedIn }: Feed
       .sort((a, b) => (Date.parse(b.latestAt) || 0) - (Date.parse(a.latestAt) || 0))
       .filter((story, index, rows) => rows.findIndex(row => row.headline.url === story.headline.url) === index);
   const visibleStories = stories.slice(0, limit);
-  async function analyze(story:HomeNewsStory){if(choosing.current||busy)return;choosing.current=true;setActive(story.id);try{await onSelect({title:story.headline.title,url:story.headline.url,source:story.headline.publisherName || story.headline.sourceName,snippet:story.headline.summary||'',publishedAt:newsDate(story.headline.publishedAt),provider:'rss'})}finally{choosing.current=false;setActive('')}}
+  async function analyze(story:HomeNewsStory){if(choosing.current||busy)return;choosing.current=true;setActive(story.id);try{await onSelect({title:story.headline.title,url:story.headline.url,source:story.headline.publisherName || story.headline.sourceName,snippet:story.headline.summary||'',publishedAt:newsDate(story.headline.publishedAt),provider:'rss',pushRef:story.headline.pushRef})}finally{choosing.current=false;setActive('')}}
   return <section className="home-news" aria-label={zh?'RSS 新闻推荐':'RSS news recommendations'}>
     <div className="news-feed-toolbar">
       <NewsModeTabs mode={mode} zh={zh} onChange={next => {

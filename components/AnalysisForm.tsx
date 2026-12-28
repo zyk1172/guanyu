@@ -26,6 +26,7 @@ interface AnalysisFormProps {
     mode: AnalysisMode;
     reportLanguage: ReportLanguage;
     sourceUrl?: string;
+    pushRef?: string;
     quote: AnalysisQuote;
   }) => Promise<void> | void;
   isLoading: boolean;
@@ -81,6 +82,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
   const mode: AnalysisMode = 'deep';
   const [urlInput, setUrlInput] = useState('');
   const [parsedSourceUrl, setParsedSourceUrl] = useState('');
+  const [parsedPushRef, setParsedPushRef] = useState<string>();
   const [selectedNews, setSelectedNews] = useState<NewsArticle | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [parseFailure, setParseFailure] = useState<ParseFailure | null>(null);
@@ -150,7 +152,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
       const res = await fetch('/api/parse-url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: trimmed }),
+        body: JSON.stringify({ url: trimmed, pushRef: selectedArticle?.pushRef }),
         signal: controller.signal,
       });
 
@@ -174,10 +176,12 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
       if (parsedTitle) setTitle(parsedTitle);
       if (parsedSource) setSource(parsedSource);
       setContent(data.content);
+      const pushRef = typeof data.pushRef === 'string' ? data.pushRef : undefined;
       setParsedSourceUrl(parsedUrl);
+      setParsedPushRef(pushRef);
       if (selectedArticle?.provider === 'rss') {
         if (confirmedQuote) {
-          await onSubmit({ title: parsedTitle, source: parsedSource, content: data.content, focus, mode, reportLanguage, sourceUrl: parsedUrl, quote: confirmedQuote });
+          await onSubmit({ title: parsedTitle, source: parsedSource, content: data.content, focus, mode, reportLanguage, sourceUrl: parsedUrl, pushRef, quote: confirmedQuote });
         } else {
           setManualOpen(true);
         }
@@ -226,7 +230,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
     if (shortage) { offerCreditRecharge(); return; }
     if (!analysisQuote || !canAnalyze) return;
     try { window.sessionStorage.removeItem(ANALYSIS_DRAFT_KEY); } catch {}
-    onSubmit({ title, source, content, focus, mode, reportLanguage, quote: analysisQuote, ...(parsedSourceUrl ? { sourceUrl: parsedSourceUrl } : {}) });
+    onSubmit({ title, source, content, focus, mode, reportLanguage, quote: analysisQuote, ...(parsedSourceUrl ? { sourceUrl: parsedSourceUrl, pushRef: parsedPushRef } : {}) });
   };
 
   const isFormValid = content.trim().length >= 50;

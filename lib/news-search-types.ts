@@ -2,7 +2,7 @@ export type NewsProvider = 'free' | 'deepseek';
 export type NewsPeriod = 'any' | 'day' | 'week' | 'month';
 export type NewsArticle = {
   title: string; url: string; snippet: string; source: string;
-  publishedAt: string | null; provider: string;
+  publishedAt: string | null; provider: string; pushRef?: string;
 };
 export type NewsSearchResult = {
   articles: NewsArticle[]; requestedProvider: NewsProvider;
