@@ -23,17 +23,21 @@ interface AuditRow {
   user?: { email: string };
 }
 
+type AuditPage = { url: string; items: AuditRow[]; nextCursor: string | null };
+
 export default function AuditManagementList({ scope, initialSearch }: { scope: 'own' | 'site'; initialSearch: string }) {
   const { confirm } = useConfirmation();
   const { status } = useSession();
   const { language, t } = useUiLanguage();
   const zh = language.startsWith('zh');
-  const [myAudits, setMyAudits] = useState<AuditRow[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [page, setPage] = useState<AuditPage | null>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
   const [isFetchingAudits, setIsFetchingAudits] = useState(true);
   const [selected, setSelected] = useState<string[]>([]);
-  const [error, setError] = useState('');
+  const [readError, setReadError] = useState('');
+  const [mutationFeedback, setMutationFeedback] = useState<{ message: string; failed?: boolean }>();
   const [mutating, setMutating] = useState(false);
+  const applying = useRef(false);
   const requestId = useRef('');
   const currentLoad = useRef<AbortController | null>(null);
   const [search, setSearch] = useState(initialSearch);
@@ -41,50 +45,67 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
   const [modeFilter, setModeFilter] = useState('');
   const [depthFilter, setDepthFilter] = useState('');
   const [publicFilter, setPublicFilter] = useState('');
+  const params = new URLSearchParams({ scope, search: submittedSearch, mode: modeFilter, depth: depthFilter, isPublic: publicFilter });
+  if (cursor) params.set('cursor', cursor);
+  const url = `/api/audits/manage?${params}`;
+  const showingPrevious = !!page && page.url !== url;
+  const actionsUnavailable = !page || showingPrevious || isFetchingAudits || mutating;
 
-  const load = useCallback(async (cursor?: string) => {
+  const load = useCallback(async (requestUrl: string) => {
     currentLoad.current?.abort();
     const controller = new AbortController();
     currentLoad.current = controller;
     setIsFetchingAudits(true);
-    setError('');
-    setSelected([]);
+    setReadError('');
     try {
-      const params = new URLSearchParams({ scope, search: submittedSearch, mode: modeFilter, depth: depthFilter, isPublic: publicFilter });
-      if (cursor) params.set('cursor', cursor);
-      const response = await fetch(`/api/audits/manage?${params}`, { signal: controller.signal });
+      const response = await fetch(requestUrl, { signal: controller.signal });
       const result = await response.json();
       if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(result.error);
-      setMyAudits(result.items);
-      setNextCursor(result.nextCursor);
+      const items: AuditRow[] = result.items;
+      const visibleIds = new Set(items.map(item => item.id));
+      setPage({ url: requestUrl, items, nextCursor: result.nextCursor });
+      setSelected(previous => previous.filter(id => visibleIds.has(id)));
     } catch (failure) {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Request failed');
+      if (!controller.signal.aborted) setReadError(failure instanceof Error ? failure.message : 'Request failed');
     } finally {
-      if (!controller.signal.aborted) setIsFetchingAudits(false);
+      if (currentLoad.current === controller) {
+        currentLoad.current = null;
+        if (!controller.signal.aborted) setIsFetchingAudits(false);
+      }
     }
-  }, [scope, submittedSearch, modeFilter, depthFilter, publicFilter]);
+  }, []);
 
   useEffect(() => {
-    void load();
+    void load(url);
     return () => currentLoad.current?.abort();
-  }, [load]);
+  }, [load, url]);
+
+  function changeView(nextCursor: string | null = null) {
+    setCursor(nextCursor);
+    setSelected([]);
+    setMutationFeedback(undefined);
+  }
 
   const handleSearchSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (search === submittedSearch) void load();
-    else setSubmittedSearch(search);
+    if (mutating) return;
+    if (search === submittedSearch) void load(url);
+    else {
+      changeView();
+      setSubmittedSearch(search);
+    }
   };
 
   async function apply(ids: string[], action: 'publish' | 'unpublish' | 'delete') {
-    if (mutating || !ids.length) return;
-    if (action === 'delete' && !await confirm(zh ? `永久删除所选的 ${ids.length} 份报告？` : `Permanently delete ${ids.length} selected reports?`)) return;
-    setMutating(true);
-    setError('');
-    const fingerprint = JSON.stringify([action, ids, scope]);
-    const retryKey = `${fingerprint}:`;
-    if (!requestId.current.startsWith(retryKey)) requestId.current = retryKey + crypto.randomUUID();
+    if (actionsUnavailable || applying.current || !ids.length) return;
+    applying.current = true;
     try {
+      if (action === 'delete' && !await confirm(zh ? `永久删除所选的 ${ids.length} 份报告？` : `Permanently delete ${ids.length} selected reports?`)) return;
+      setMutating(true);
+      setMutationFeedback(undefined);
+      const retryKey = `${JSON.stringify([action, ids, scope])}:`;
+      if (!requestId.current.startsWith(retryKey)) requestId.current = retryKey + crypto.randomUUID();
       const response = await fetch('/api/audits/batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -93,10 +114,26 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       requestId.current = '';
-      await load();
+
+      // A successful batch applies to every requested ID, including rows already in the target state.
+      const affectedIds = new Set(ids);
+      const isPublic = action === 'publish';
+      const leavesView = action === 'delete' || (!!publicFilter && publicFilter !== String(isPublic));
+      setPage(previous => previous?.url === url ? {
+        ...previous,
+        items: leavesView
+          ? previous.items.filter(item => !affectedIds.has(item.id))
+          : previous.items.map(item => affectedIds.has(item.id) ? { ...item, isPublic } : item),
+      } : previous);
+      if (leavesView) setSelected(previous => previous.filter(id => !affectedIds.has(id)));
+      setMutationFeedback({ message: action === 'delete'
+        ? (zh ? `已删除 ${result.changed} 份报告。` : `Reports deleted: ${result.changed}.`)
+        : (zh ? `已更新 ${result.changed} 份报告的公开状态。` : `Report visibility updated: ${result.changed}.`) });
+      await load(url);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Request failed');
+      setMutationFeedback({ failed: true, message: failure instanceof Error ? failure.message : 'Request failed' });
     } finally {
+      applying.current = false;
       setMutating(false);
     }
   }
@@ -106,6 +143,14 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
   }
 
   const getDepthLabel = (depth: string) => getThinkingDepthLabel(depth, language);
+  let listStatus = mutationFeedback?.failed ? '' : mutationFeedback?.message;
+  if (showingPrevious) {
+    listStatus = isFetchingAudits
+      ? (zh ? '正在读取新结果，暂时显示上一批报告。' : 'Loading new results. Showing the previous reports.')
+      : (zh ? '当前显示上一批报告。' : 'Showing the previous reports.');
+  } else if (isFetchingAudits) {
+    listStatus = page ? (zh ? '正在更新报告列表…' : 'Refreshing reports…') : t('myAudits.loadingHistory');
+  }
 
   const getModeLabel = (mode: string) => {
     switch (mode) {
@@ -140,7 +185,7 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
               className="flex-1"
            />
             <Button variant="primary"
-              type="submit"
+              type="submit" disabled={mutating}
            >
               {t('myAudits.search')}
             </Button>
@@ -152,7 +197,8 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
               <Select
                 id="audit-modeFilter"
                 value={modeFilter}
-                onChange={(e) => setModeFilter(e.target.value)}
+                onChange={(event) => { changeView(); setModeFilter(event.target.value); }}
+                disabled={mutating}
                 className="w-full"
              >
                 <option value="">{t('myAudits.allModes')}</option>
@@ -166,7 +212,8 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
               <Select
                 id="audit-depthFilter"
                 value={depthFilter}
-                onChange={(e) => setDepthFilter(e.target.value)}
+                onChange={(event) => { changeView(); setDepthFilter(event.target.value); }}
+                disabled={mutating}
                 className="w-full"
              >
                 <option value="">{t('myAudits.allDepths')}</option>
@@ -182,7 +229,8 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
               <Select
                 id="audit-publicFilter"
                 value={publicFilter}
-                onChange={(e) => setPublicFilter(e.target.value)}
+                onChange={(event) => { changeView(); setPublicFilter(event.target.value); }}
+                disabled={mutating}
                 className="w-full"
              >
                 <option value="">{t('myAudits.allVisibility')}</option>
@@ -193,27 +241,27 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
           </div>
         </Panel>
 
-        {error && <p role="alert">{error} <Button variant="ghost" onClick={() => void load()}>{zh ? '重试读取' : 'Retry loading'}</Button></p>}
+        <p role="status" className="min-h-5 text-sm leading-5 text-[var(--color-text-muted)]">{listStatus}</p>
+        {readError && <p role="alert">{readError} <Button variant="ghost" disabled={mutating} onClick={() => void load(url)}>{zh ? '重试读取' : 'Retry loading'}</Button></p>}
+        {mutationFeedback?.failed && <p role="alert" className="text-sm text-[var(--color-danger)]">{mutationFeedback.message}</p>}
         {!!selected.length && <div className="flex flex-wrap items-center gap-2">
           <span>{zh ? `已选 ${selected.length} 份报告` : `${selected.length} reports selected`}</span>
-          <Button disabled={mutating} onClick={() => void apply(selected, 'publish')}>{zh ? '公开所选' : 'Publish selected'}</Button>
-          <Button disabled={mutating} onClick={() => void apply(selected, 'unpublish')}>{zh ? '撤回所选' : 'Unpublish selected'}</Button>
-          <Button variant="danger" disabled={mutating} onClick={() => void apply(selected, 'delete')}>{zh ? '删除所选' : 'Delete selected'}</Button>
+          <Button aria-disabled={actionsUnavailable} onClick={() => void apply(selected, 'publish')}>{zh ? '公开所选' : 'Publish selected'}</Button>
+          <Button aria-disabled={actionsUnavailable} onClick={() => void apply(selected, 'unpublish')}>{zh ? '撤回所选' : 'Unpublish selected'}</Button>
+          <Button variant="danger" aria-disabled={actionsUnavailable} onClick={() => void apply(selected, 'delete')}>{zh ? '删除所选' : 'Delete selected'}</Button>
         </div>}
-        {isFetchingAudits ? (
-          <div className="text-center py-16 text-sm text-[var(--color-text-subtle)] animate-pulse font-semibold">{t('myAudits.loadingHistory')}</div>
-        ) : myAudits.length === 0 ? (
-          <div className="bg-[var(--color-surface)] p-12 text-center text-xs text-[var(--color-text-subtle)] rounded-xl border border-dashed border-[var(--color-border)]">
+        {page && (page.items.length === 0 ? (
+          <div aria-busy={isFetchingAudits} className="bg-[var(--color-surface)] p-12 text-center text-xs text-[var(--color-text-subtle)] rounded-xl border border-dashed border-[var(--color-border)]">
             {t('myAudits.empty')}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3.5">
-            {myAudits.map((audit) => (
+          <div aria-busy={isFetchingAudits} inert={showingPrevious} className="grid grid-cols-1 gap-3.5">
+            {page.items.map((audit) => (
               <Panel as="div"
                 key={audit.id}
                 className="flex flex-col md:flex-row md:items-center justify-between gap-4 transition"
              >
-                <div className="space-y-1 md:max-w-2xl">
+                <div className="min-w-0 space-y-1 [overflow-wrap:anywhere] md:max-w-2xl">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="ui-badge text-[var(--color-link)] bg-[var(--color-primary-soft)]">
                       {t('myAudits.thinking', undefined, { depth: getDepthLabel(audit.reasoningDepth) })}
@@ -233,11 +281,11 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
 
                 <div className="flex items-center gap-2.5 justify-end text-xs font-bold flex-wrap">
                   <label className="flex min-h-11 items-center gap-2">
-                    <Input type="checkbox" checked={selected.includes(audit.id)} aria-label={zh ? `选择 ${audit.title}` : `Select ${audit.title}`}
+                    <Input type="checkbox" checked={selected.includes(audit.id)} disabled={mutating} aria-label={zh ? `选择 ${audit.title}` : `Select ${audit.title}`}
                       onChange={event => setSelected(previous => event.target.checked ? [...previous, audit.id] : previous.filter(id => id !== audit.id))} />
                     {zh ? '选择' : 'Select'}
                   </label>
-                  <Button variant="secondary" disabled={mutating} aria-pressed={audit.isPublic}
+                  <Button variant="secondary" aria-disabled={actionsUnavailable} aria-pressed={audit.isPublic}
                     onClick={() => void apply([audit.id], audit.isPublic ? 'unpublish' : 'publish')}
                  >
                     {audit.isPublic ? t('common.public') : t('common.private')}
@@ -250,7 +298,7 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
                   </ButtonLink>
 
                   <Button variant="danger"
-                    disabled={mutating} onClick={() => void apply([audit.id], 'delete')}
+                    aria-disabled={actionsUnavailable} onClick={() => void apply([audit.id], 'delete')}
                  >
                     {t('common.delete')}
                   </Button>
@@ -258,10 +306,13 @@ export default function AuditManagementList({ scope, initialSearch }: { scope: '
               </Panel>
             ))}
           </div>
-        )}
+        ))}
         <nav className="flex flex-wrap gap-2" aria-label={zh ? '报告分页' : 'Report pages'}>
-          <Button disabled={isFetchingAudits || mutating} onClick={() => void load()}>{zh ? '返回首页' : 'First page'}</Button>
-          {nextCursor && <Button disabled={isFetchingAudits || mutating} onClick={() => void load(nextCursor)}>{zh ? '下一页' : 'Next page'}</Button>}
+          <Button disabled={isFetchingAudits || mutating} onClick={() => {
+            if (!cursor) void load(url);
+            else changeView();
+          }}>{zh ? '返回首页' : 'First page'}</Button>
+          {page?.nextCursor && <Button disabled={actionsUnavailable} onClick={() => changeView(page.nextCursor)}>{zh ? '下一页' : 'Next page'}</Button>}
         </nav>
       </div>
     </main>

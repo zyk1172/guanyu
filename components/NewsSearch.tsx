@@ -35,7 +35,21 @@ export default function NewsSearch({ onSelect, busy, canAnalyze, analysisQuote, 
   const controller = useRef<AbortController | null>(null);
   const requestNumber = useRef(0);
   const input = useRef<HTMLInputElement>(null);
-  const resultsPanel = useRef<HTMLElement>(null);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
+  const focusResults = useRef(false);
+
+  useEffect(() => {
+    if (optionsOpen || !result || !focusResults.current) return;
+    focusResults.current = false;
+    // The dialog is closed by its effect cleanup after this render commits.
+    const frame = requestAnimationFrame(() => {
+      const heading = resultsHeading.current;
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [optionsOpen, result]);
 
   useEffect(() => {
     if (!relatedSearch) return;
@@ -124,8 +138,8 @@ export default function NewsSearch({ onSelect, busy, canAnalyze, analysisQuote, 
       const data = await response!.json();
       if (!response!.ok) throw new Error(language.startsWith('zh') ? data.error : 'News search is unavailable. Retry, use free news search, or paste an article.');
       if (current !== requestNumber.current) return;
+      focusResults.current = true;
       setResult(data); setResultQuery(value); setOptionsOpen(false);
-      requestAnimationFrame(() => { if (innerWidth < 640 && resultsPanel.current?.getClientRects().length) resultsPanel.current.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }); });
       persist({ query: value, provider: useProvider, period: requestedPeriod, result: data, pending: null });
     } catch (error) { if (!abort.signal.aborted && current === requestNumber.current) setError((error as Error).message || text('搜索失败，请重试。', 'Search failed. Please retry.')); }
     finally { if (current === requestNumber.current) setSearching(false); }
@@ -142,8 +156,8 @@ export default function NewsSearch({ onSelect, busy, canAnalyze, analysisQuote, 
     <div className="news-home-heading">
       <h1 className="news-home-title">{text('新闻速览', 'News briefing')}</h1>
       <div className="flex gap-2">
-        <Button size="icon" aria-haspopup="dialog" aria-label={text('搜索新闻', 'Search news')} title={text('搜索新闻', 'Search news')}
-          onClick={() => { setError(''); setOptionsOpen(true); }}><Search /></Button>
+        <Button ref={searchTrigger} size="icon" aria-haspopup="dialog" aria-label={text('搜索新闻', 'Search news')} title={text('搜索新闻', 'Search news')}
+          onClick={event => { event.currentTarget.focus({ preventScroll: true }); setError(''); setOptionsOpen(true); }}><Search /></Button>
         <Button size="icon" aria-label={text('粘贴文章分析', 'Analyze your article')} title={text('粘贴文章分析', 'Analyze your article')}
           onClick={onOpenManual}><ClipboardPaste /></Button>
       </div>
@@ -167,14 +181,18 @@ export default function NewsSearch({ onSelect, busy, canAnalyze, analysisQuote, 
     {error && <div role="alert" className="motion-feedback space-y-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-4 text-sm"><p>{error}</p>{provider === 'deepseek' && <Button variant="secondary" type="button"  onClick={() => { changed.current = true; void search('free'); }}>{text('改用免费新闻搜索', 'Use free news search')}</Button>}</div>}
     </Dialog>
     {!optionsOpen && error && <p role="alert">{error}</p>}
-    {result && <section ref={resultsPanel} className="motion-content-enter scroll-mt-24" aria-label={text('新闻搜索结果', 'News search results')}>
-      <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] pb-3 text-sm"><h3 className="font-semibold">{text(`“${resultQuery}”的搜索结果`, `Results for “${resultQuery}”`)} · {result.articles.length}</h3><p className="text-xs text-[var(--color-text-muted)]">{actualSource || text('未返回结果', 'No results')}{result.cached ? text(' · 缓存结果', ' · Cached') : ''}</p></div>
+    {result && <section className="motion-content-enter" aria-labelledby="news-search-results">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] pb-3 text-sm"><h2 id="news-search-results" ref={resultsHeading} tabIndex={-1} className="min-w-0 scroll-mt-24 break-words font-semibold">{text(`“${resultQuery}”的搜索结果`, `Results for “${resultQuery}”`)} · {result.articles.length}</h2><p className="text-xs text-[var(--color-text-muted)]">{actualSource || text('未返回结果', 'No results')}{result.cached ? text(' · 缓存结果', ' · Cached') : ''}</p></div>
       {!result.articles.length && <p className="py-8 text-sm text-[var(--color-text-muted)]">{text('没有找到匹配报道。试试更具体的事件、人物，或放宽时间范围。', 'No matching reports. Try a more specific event or person, or broaden the time range.')}</p>}
       <ol className="divide-y divide-[var(--color-border)]">{result.articles.map(article => <li key={article.url} className="grid min-w-0 gap-3 py-5 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <div className="min-w-0"><p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--color-text-muted)]"><span>{article.source}</span>{article.publishedAt ? <time dateTime={article.publishedAt}>{new Date(article.publishedAt).toLocaleDateString(language)}</time> : <span>{text('发布时间未知', 'Publication date unknown')}</span>}</p><h4 className="mt-2 text-base font-semibold leading-relaxed"><a href={article.url} target="_blank" rel="noopener noreferrer" className="break-words hover:text-[var(--color-link)]">{article.title}</a></h4>{article.snippet && <p className="mt-2 line-clamp-3 break-words text-sm leading-relaxed text-[var(--color-text-muted)]">{article.snippet}</p>}</div>
+        <div className="min-w-0"><p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--color-text-muted)]"><span>{article.source}</span>{article.publishedAt ? <time dateTime={article.publishedAt}>{new Date(article.publishedAt).toLocaleDateString(language)}</time> : <span>{text('发布时间未知', 'Publication date unknown')}</span>}</p><h3 className="mt-2 text-base font-semibold leading-relaxed"><a href={article.url} target="_blank" rel="noopener noreferrer" className="break-words hover:text-[var(--color-link)]">{article.title}</a></h3>{article.snippet && <p className="mt-2 line-clamp-3 break-words text-sm leading-relaxed text-[var(--color-text-muted)]">{article.snippet}</p>}</div>
         <div className="flex flex-wrap items-center gap-3 sm:flex-col sm:items-end sm:justify-center"><Button variant="secondary" type="button" disabled={busy || status === 'loading'}  aria-label={text(`分析这篇：${article.title}`, `Analyze article: ${article.title}`)} onClick={() => choose(article)}>{text('分析这篇', 'Analyze article')}</Button><a href={article.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 text-xs text-[var(--color-link)]">{text('查看原文', 'Open original')}<ArrowUpRight size={14} aria-hidden="true" /></a></div>
       </li>)}</ol>
     </section>}
-    {result ? <Button variant="ghost" onClick={()=>{setResult(null);persist({query:resultQuery||query,provider,period,result:null,pending:null})}}>{text('返回新闻速览','Back to news briefing')}</Button> : <HomeNewsFeed onSelect={article => choose(article, true)} busy={busy} canAnalyze={canAnalyze && Boolean(analysisQuote)} cost={analysisQuote?.costCents ?? null}/>}
+    {result ? <Button variant="ghost" onClick={() => {
+      searchTrigger.current?.focus();
+      setResult(null);
+      persist({ query: resultQuery || query, provider, period, result: null, pending: null });
+    }}>{text('返回新闻速览','Back to news briefing')}</Button> : <HomeNewsFeed onSelect={article => choose(article, true)} busy={busy} canAnalyze={canAnalyze && Boolean(analysisQuote)} cost={analysisQuote?.costCents ?? null}/>}
   </div>;
 }
