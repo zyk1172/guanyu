@@ -150,6 +150,52 @@ label:has(.ui-file.sr-only):focus-within { outline: 2px solid var(--color-primar
 
 .account-order-scroll { max-block-size: min(28rem, 55dvh); overflow-y: auto; scrollbar-gutter: stable; }
 
+.analysis-job-indicator {
+  display: inline-grid;
+  flex: none;
+  inline-size: 40px;
+  block-size: 40px;
+  place-items: center;
+  border-radius: var(--ui-control-radius);
+  background: var(--color-primary-soft);
+}
+
+.analysis-job-note {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  inline-size: 24px;
+  block-size: 28px;
+  padding-inline: 4px;
+  border: 1px solid var(--color-on-primary-soft);
+  border-radius: 4px;
+  background: var(--color-surface);
+}
+
+.analysis-job-note-line {
+  position: relative;
+  block-size: 3px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--color-border-strong), var(--color-text-subtle));
+}
+
+.analysis-job-note-line:last-child { inline-size: 70%; }
+
+.analysis-job-note-line::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 62%;
+  border-radius: inherit;
+  background: var(--color-on-primary-soft);
+  opacity: 0;
+}
+
+/* Keep one marked line visible at rest, including in reduced motion mode. */
+.analysis-job-note-line:nth-child(2)::after { opacity: 1; }
+
 /* Shared interaction motion uses the same control and theme contract. */
 :root {
   --motion-enter-duration: 240ms;
@@ -173,6 +219,13 @@ label:has(.ui-file.sr-only):focus-within { outline: 2px solid var(--color-primar
   50% { opacity: .65; transform: scale(.85); }
 }
 
+@keyframes analysis-job-highlight {
+  from { opacity: 0; transform: translateX(-100%); }
+  12% { opacity: 1; }
+  44% { opacity: 1; transform: translateX(165%); }
+  52%, to { opacity: 0; transform: translateX(165%); }
+}
+
 .news-analysis-disclosure > summary svg { transition: transform var(--motion-enter-duration) var(--motion-ease); }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -180,6 +233,9 @@ label:has(.ui-file.sr-only):focus-within { outline: 2px solid var(--color-primar
   .ui-dialog[open]::backdrop { animation: ui-backdrop-enter var(--motion-enter-duration) ease-out backwards; }
   .motion-content-enter, .motion-message { animation: ui-enter var(--motion-enter-duration) var(--motion-ease) backwards; }
   .motion-loading-dot { animation: ui-pending-pulse 1.6s ease-in-out 2; }
+  .analysis-job-note-line::after { animation: analysis-job-highlight 2.05s var(--motion-ease) 2 backwards; }
+  .analysis-job-note-line:nth-child(2)::after { animation-delay: 320ms; }
+  .analysis-job-note-line:nth-child(3)::after { animation-delay: 640ms; }
   .motion-disclosure[open] > :not(summary) { animation: ui-enter 180ms var(--motion-ease) backwards; }
   @media (max-width: 767px) {
     .workspace-nav[data-open='true'] { animation: ui-enter 180ms var(--motion-ease) backwards; }
