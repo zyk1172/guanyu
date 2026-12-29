@@ -10,10 +10,12 @@ import AnalysisForm from '../components/AnalysisForm';
 import ErrorMessage from '../components/ErrorMessage';
 import Header from '../components/Header';
 import { useUiLanguage } from '../components/LanguageProvider';
-import LoadingState from '../components/LoadingState';
+import AnalysisJobStatus, { type AnalysisProgress } from '../components/AnalysisJobStatus';
 import {
   ACTIVE_ANALYSIS_JOB_STORAGE_KEY,
+  ANALYSIS_JOB_MAX_STATUS_FAILURES,
   ANALYSIS_JOB_POLLING_ATTEMPTS,
+  ANALYSIS_JOB_STATUS_TIMEOUT_MS,
   getAnalysisJobPollingDelay,
   getAnalysisJobResolution,
   normalizeActiveAnalysisJobId,
@@ -47,123 +49,128 @@ function waitForPoll(delay: number, signal: AbortSignal) {
 export default function Home() {
   const router = useRouter();
   const { language, t } = useUiLanguage();
-  const [isLoading, setIsLoading] = useState(false);
+  const [progress, setProgress] = useState<AnalysisProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastSubmittedData, setLastSubmittedData] = useState<AuditSubmitData | null>(null);
   const [quoteRefresh, setQuoteRefresh] = useState(0);
-  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const activeJobId = useRef<string | null>(null);
   const submitting = useRef(false);
   const pendingSubmission = useRef<{ input: AuditSubmitData; requestId: string } | null>(null);
-  const activePollingJobRef = useRef<{ jobId: string; controller: AbortController } | null>(null);
+  const activePoll = useRef<AbortController | null>(null);
   const pageIsMountedRef = useRef(true);
   const errorPanel = useRef<HTMLDivElement>(null);
-  const progressPanel=useRef<HTMLDivElement>(null);
-  useEffect(()=>{if(isLoading)progressPanel.current?.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})},[isLoading]);
+  const progressPanel = useRef<HTMLDivElement>(null);
+  const showProgress = progress !== null;
+  const isLoading = showProgress && !['completed', 'failed', 'not-found'].includes(progress.phase);
+  useEffect(() => {
+    if (showProgress) progressPanel.current?.scrollIntoView({
+      block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    });
+  }, [showProgress]);
   useEffect(() => {
     if (!error) return;
     errorPanel.current?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }, [error]);
 
-  const storeActiveJob = useCallback((jobId: string) => {
-    if (typeof window !== 'undefined') window.sessionStorage.setItem(ACTIVE_ANALYSIS_JOB_STORAGE_KEY, jobId);
-    setActiveJobId(jobId);
-  }, []);
-
-  const clearActiveJob = useCallback(() => {
-    if (typeof window !== 'undefined') window.sessionStorage.removeItem(ACTIVE_ANALYSIS_JOB_STORAGE_KEY);
-    setActiveJobId(null);
-  }, []);
-
-  const pollAnalysisJob = useCallback(async (jobId: string) => {
-    const normalizedJobId = normalizeActiveAnalysisJobId(jobId);
-    if (!normalizedJobId || activePollingJobRef.current?.jobId === normalizedJobId) return;
-    activePollingJobRef.current?.controller.abort();
+  const pollAnalysisJob = useCallback(async (jobId: string, initialPhase: 'checking' | 'pending' | 'running' = 'checking') => {
+    if (!pageIsMountedRef.current || activePoll.current) return;
     const controller = new AbortController();
-    activePollingJobRef.current = { jobId: normalizedJobId, controller };
-    let terminalFailure = false;
-    if (pageIsMountedRef.current) {
-      setIsLoading(true);
-      setError(null);
-      setActiveJobId(normalizedJobId);
-    }
+    activePoll.current = controller;
+    activeJobId.current = jobId;
+    const show = (next: AnalysisProgress) => setProgress(previous => ({
+      ...next, createdAt: next.createdAt ?? previous?.createdAt,
+    }));
+    const clear = () => {
+      activeJobId.current = null;
+      try {
+        if (sessionStorage.getItem(ACTIVE_ANALYSIS_JOB_STORAGE_KEY) === jobId) {
+          sessionStorage.removeItem(ACTIVE_ANALYSIS_JOB_STORAGE_KEY);
+        }
+      } catch { /* In-memory tracking still works. */ }
+    };
+    show({ phase: initialPhase });
 
+    let statusFailures = 0;
     try {
       for (let attempt = 0; attempt < ANALYSIS_JOB_POLLING_ATTEMPTS; attempt += 1) {
-        await waitForPoll(getAnalysisJobPollingDelay(attempt), controller.signal);
+        if (attempt > 0) await waitForPoll(getAnalysisJobPollingDelay(attempt - 1), controller.signal);
         if (controller.signal.aborted) return;
-        const statusResponse = await fetch(`/api/analyze/jobs/${normalizedJobId}`, {
-          cache: 'no-store', signal: controller.signal,
+        const statusResponse = await fetch(`/api/analyze/jobs/${jobId}`, {
+          cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(ANALYSIS_JOB_STATUS_TIMEOUT_MS)]),
         }).catch(() => null);
         if (controller.signal.aborted) return;
-        if (!statusResponse || statusResponse.status >= 500 || statusResponse.status === 429) continue;
-        const statusData = await statusResponse.json().catch(() => ({}));
-        if (controller.signal.aborted) return;
-        if (!statusResponse.ok) {
-          terminalFailure = true;
-          clearActiveJob();
-          throw new Error(statusData.error || '读取审视任务状态失败。');
-        }
-
-        const resolution = getAnalysisJobResolution(statusData);
-        if (resolution.kind === 'completed') {
-          clearActiveJob();
-          router.push(`/audits/${resolution.auditId}`);
+        if (statusResponse?.status === 401) {
+          show({ phase: 'sign-in' });
           return;
         }
-        if (resolution.kind === 'failed') {
-          terminalFailure = true;
-          clearActiveJob();
-          throw new Error(resolution.error);
+        if (statusResponse?.status === 404) {
+          clear();
+          show({ phase: 'not-found' });
+          return;
+        }
+
+        const statusData = statusResponse?.ok ? await statusResponse.json().catch(() => null) : null;
+        if (controller.signal.aborted) return;
+        const resolution = getAnalysisJobResolution(statusData);
+        if (resolution.kind === 'unavailable') {
+          statusFailures += 1;
+          if (statusFailures >= ANALYSIS_JOB_MAX_STATUS_FAILURES) break;
+          show({ phase: 'checking' });
+          continue;
+        }
+
+        statusFailures = 0;
+        const createdAt = typeof statusData?.createdAt === 'string' ? statusData.createdAt : undefined;
+        if (resolution.kind === 'pending' || resolution.kind === 'running') {
+          show({ phase: resolution.kind, createdAt });
+        } else if (resolution.kind === 'completed') {
+          clear();
+          show({ phase: 'completed', auditId: resolution.auditId, createdAt });
+          router.push(`/audits/${resolution.auditId}`);
+          return;
+        } else if (resolution.kind === 'failed') {
+          clear();
+          show({ phase: 'failed', error: resolution.error, createdAt });
+          return;
         }
       }
-      throw new Error('等待审视任务超时。');
-    } catch (pollError: any) {
-      if (!pageIsMountedRef.current || controller.signal.aborted) return;
-      setError(terminalFailure
-        ? (pollError?.message || '审视任务生成失败。')
-        : '审视仍在后台生成，状态暂时无法读取。返回此页面后会继续恢复任务。');
+      show({ phase: statusFailures ? 'unavailable' : 'paused' });
     } finally {
-      if (activePollingJobRef.current?.controller === controller) {
-        activePollingJobRef.current = null;
-        if (pageIsMountedRef.current) setIsLoading(false);
-      }
+      if (activePoll.current === controller) activePoll.current = null;
     }
-  }, [clearActiveJob, router]);
+  }, [router]);
 
   useEffect(() => {
     pageIsMountedRef.current = true;
+    let mounted = true;
+    const resume = () => {
+      if (!mounted || document.visibilityState !== 'visible' || submitting.current) return;
+      let jobId = activeJobId.current;
+      if (!jobId) {
+        try { jobId = normalizeActiveAnalysisJobId(sessionStorage.getItem(ACTIVE_ANALYSIS_JOB_STORAGE_KEY)); }
+        catch { /* Session storage may be unavailable. */ }
+      }
+      if (jobId) void pollAnalysisJob(jobId);
+    };
+
+    queueMicrotask(resume);
+    document.addEventListener('visibilitychange', resume);
     return () => {
+      mounted = false;
       pageIsMountedRef.current = false;
-      activePollingJobRef.current?.controller.abort();
-      activePollingJobRef.current = null;
+      activePoll.current?.abort();
+      activePoll.current = null;
+      document.removeEventListener('visibilitychange', resume);
     };
-  }, []);
-
-  useEffect(() => {
-    const resumeStoredJob = () => {
-      if (typeof window === 'undefined') return;
-      const jobId = normalizeActiveAnalysisJobId(window.sessionStorage.getItem(ACTIVE_ANALYSIS_JOB_STORAGE_KEY));
-      if (!jobId) return;
-      storeActiveJob(jobId);
-      void pollAnalysisJob(jobId);
-    };
-
-    const resumeWhenVisible = () => {
-      if (document.visibilityState === 'visible') resumeStoredJob();
-    };
-
-    resumeStoredJob();
-    document.addEventListener('visibilitychange', resumeWhenVisible);
-    return () => document.removeEventListener('visibilitychange', resumeWhenVisible);
-  }, [pollAnalysisJob, storeActiveJob]);
+  }, [pollAnalysisJob]);
 
   const handleAnalyze = async (data: AuditSubmitData) => {
-    if (submitting.current) return;
+    if (submitting.current || activeJobId.current) return;
     submitting.current = true;
-    setIsLoading(true);
+    setProgress({ phase: 'submitting' });
     setError(null);
     setLastSubmittedData(data);
-    clearActiveJob();
     if (pendingSubmission.current?.input !== data) pendingSubmission.current = { input: data, requestId: crypto.randomUUID() };
 
     try {
@@ -171,45 +178,47 @@ export default function Home() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...data, clientRequestId: pendingSubmission.current.requestId }),
+        signal: AbortSignal.timeout(20_000),
       });
 
-      const resData = await response.json();
+      const resData = await response.json().catch(() => null);
 
-      if (response.status === 402) offerCreditRecharge();
       if (!response.ok) {
+        if (!pageIsMountedRef.current) return;
+        if (response.status === 402) offerCreditRecharge();
         if (response.status < 500) pendingSubmission.current = null;
-        if (resData.code === 'ANALYSIS_QUOTE_CHANGED') {
+        if (resData?.code === 'ANALYSIS_QUOTE_CHANGED') {
+          setProgress(null);
           setLastSubmittedData(null);
           setQuoteRefresh(previous => previous + 1);
           setError(language.startsWith('zh') ? '分析价格或模型已变更，请在分析表单中确认最新报价后再提交。' : 'The price or model has changed. Confirm the updated quote before submitting.');
           return;
         }
-        throw new Error(resData.error || `请求失败 (${response.status})`);
+        throw new Error(resData?.error || t('error.default'));
       }
 
-      const jobId = resData.jobId;
-      if (!jobId) throw new Error('服务端未返回审视任务 ID。');
+      const jobId = normalizeActiveAnalysisJobId(resData?.jobId);
+      if (!jobId) throw new Error(t('analysisJob.submitUnknown'));
       pendingSubmission.current = null;
-      storeActiveJob(jobId);
-      await pollAnalysisJob(jobId);
-    } catch (err: any) {
-      console.error(err);
-      setError(err?.message || '网络连接或请求处理出错，请重试。');
+      try { sessionStorage.setItem(ACTIVE_ANALYSIS_JOB_STORAGE_KEY, jobId); }
+      catch { /* Keep tracking in this page even if storage is disabled. */ }
+      const initialPhase = resData.status === 'pending' || resData.status === 'running' ? resData.status : 'checking';
+      void pollAnalysisJob(jobId, initialPhase);
+    } catch (err) {
+      if (!pageIsMountedRef.current) return;
+      setProgress(null);
+      setError(err instanceof TypeError || err instanceof DOMException
+        ? t('analysisJob.submitUnknown')
+        : err instanceof Error ? err.message : t('error.default'));
     } finally {
       submitting.current = false;
-      setIsLoading(false);
     }
   };
 
-  const handleRetry = () => {
-    if (activeJobId) {
-      void pollAnalysisJob(activeJobId);
-      return;
-    }
-    if (lastSubmittedData) {
-      handleAnalyze(lastSubmittedData);
-    }
+  const handleResume = () => {
+    if (activeJobId.current) void pollAnalysisJob(activeJobId.current);
   };
+  const handleResubmit = lastSubmittedData ? () => void handleAnalyze(lastSubmittedData) : undefined;
 
   return (
     <main className="workspace-page">
@@ -217,9 +226,10 @@ export default function Home() {
       <div id="main-content" tabIndex={-1} className="workspace-container">
         <div className="space-y-5">
             <AnalysisForm onSubmit={handleAnalyze} isLoading={isLoading} quoteRefresh={quoteRefresh} />
-            {isLoading && <div ref={progressPanel} className="scroll-mt-24">{lastSubmittedData?.title&&<p className="mb-3 text-base font-semibold">{lastSubmittedData.title}</p>}<LoadingState /></div>}
-            {activeJobId && !isLoading && <p role="status" className="text-sm text-[var(--color-text-muted)]">{t('home.backgroundJob')}</p>}
-            {error && <div ref={errorPanel} className="scroll-mt-24"><ErrorMessage message={error} onRetry={activeJobId || lastSubmittedData ? handleRetry : undefined} /></div>}
+            {progress && <div ref={progressPanel} className="scroll-mt-24">
+              <AnalysisJobStatus progress={progress} title={lastSubmittedData?.title} onResume={handleResume} onResubmit={handleResubmit} />
+            </div>}
+            {error && <div ref={errorPanel} className="scroll-mt-24"><ErrorMessage message={error} onRetry={handleResubmit} /></div>}
         </div>
         <HomeReportLists />
       </div>
