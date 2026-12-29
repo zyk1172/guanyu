@@ -169,27 +169,17 @@ label:has(.ui-file.sr-only):focus-within { outline: 2px solid var(--color-primar
   to { opacity: 1; }
 }
 @keyframes ui-pending-pulse {
-  0%, 100% { opacity: .55; transform: scale(.85); }
-  50% { opacity: 1; transform: scale(1.15); }
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .65; transform: scale(.85); }
 }
 
-.motion-tabs { position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.motion-tabs::before { position: absolute; inset: 0 auto 0 0; z-index: -1; width: calc((100% - var(--tab-gap, 4px)) / 2); border-radius: var(--ui-control-radius); background: var(--color-primary-soft); content: ''; pointer-events: none; transition: transform var(--motion-enter-duration) var(--motion-ease); }
-.motion-tabs[data-mode='latest']::before { transform: translateX(calc(100% + var(--tab-gap, 4px))); }
-.motion-tabs .ui-button[aria-pressed='true'] { background: transparent; }
 .news-analysis-disclosure > summary svg { transition: transform var(--motion-enter-duration) var(--motion-ease); }
 
 @media (prefers-reduced-motion: no-preference) {
   .ui-dialog[open] { animation: ui-dialog-enter var(--motion-enter-duration) var(--motion-ease) backwards; }
   .ui-dialog[open]::backdrop { animation: ui-backdrop-enter var(--motion-enter-duration) ease-out backwards; }
   .motion-content-enter, .motion-message { animation: ui-enter var(--motion-enter-duration) var(--motion-ease) backwards; }
-  .motion-news-card { animation: ui-enter 300ms var(--motion-ease) backwards; }
-  .motion-news-card:nth-child(6n + 2) { animation-delay: 25ms; }
-  .motion-news-card:nth-child(6n + 3) { animation-delay: 50ms; }
-  .motion-news-card:nth-child(6n + 4) { animation-delay: 75ms; }
-  .motion-news-card:nth-child(6n + 5) { animation-delay: 100ms; }
-  .motion-news-card:nth-child(6n) { animation-delay: 125ms; }
-  .motion-loading-dot { animation: ui-pending-pulse 1.6s ease-in-out infinite; }
+  .motion-loading-dot { animation: ui-pending-pulse 1.6s ease-in-out 2; }
   .motion-disclosure[open] > :not(summary) { animation: ui-enter 180ms var(--motion-ease) backwards; }
   @media (max-width: 767px) {
     .workspace-nav[data-open='true'] { animation: ui-enter 180ms var(--motion-ease) backwards; }
@@ -203,8 +193,6 @@ label:has(.ui-file.sr-only):focus-within { outline: 2px solid var(--color-primar
 @media (prefers-reduced-motion: no-preference) {
   .motion-feedback:not(:empty) { animation: ui-feedback-enter 180ms ease-out backwards; }
 }
-
-@media (prefers-reduced-motion: reduce) { .motion-tabs::before { transition: none; } }
 
 /* Noninteractive counters align with the adjacent shared controls. */
 .ui-counter {
@@ -221,4 +209,3 @@ label:has(.ui-file.sr-only):focus-within { outline: 2px solid var(--color-primar
   font: 600 14px/1.5 var(--font-ui);
 }
 .ui-counter svg { width: 18px; height: 18px; }
-.motion-tabs .ui-button[aria-pressed='true'] { font-weight: 700; }

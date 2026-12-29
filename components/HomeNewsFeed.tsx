@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import PublisherPhoto from './PublisherPhoto';
 import { ArchiveSearch, useArchive } from './ArchiveSearch';
 import { RefreshCw, Search } from 'lucide-react';
@@ -15,42 +15,16 @@ import type { NewsArticle } from '@/lib/news-search-types';
 import { newsDate } from '@/lib/news-search-core';
 
 function NewsModeTabs({ mode, zh, onChange }: { mode: 'hot' | 'latest'; zh: boolean; onChange: (mode: 'hot' | 'latest') => void }) {
-  return <div className="news-feed-tabs motion-tabs" data-mode={mode}>
+  return <div className="news-feed-tabs">
     {(['hot', 'latest'] as const).map(item => <Button key={item} variant="tab" aria-pressed={mode === item} onClick={() => onChange(item)}>
       {item === 'hot' ? (zh ? '热点' : 'Hot topics') : (zh ? '最新' : 'Latest')}
     </Button>)}
   </div>;
 }
 
-const HOVER_TILT = '(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)';
-
 function NewsCard({ story, onOpen }: { story: HomeNewsStory; onOpen: () => void }) {
-  const frame = useRef(0);
   const { headline } = story;
-
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
-
-  function tilt(event: PointerEvent<HTMLElement>) {
-    if (event.pointerType !== 'mouse' || !window.matchMedia(HOVER_TILT).matches) return;
-    const card = event.currentTarget;
-    const { clientX, clientY } = event;
-    cancelAnimationFrame(frame.current);
-    frame.current = requestAnimationFrame(() => {
-      const { left, top, width, height } = card.getBoundingClientRect();
-      if (!width || !height) return;
-      const position = (value: number, start: number, size: number) => Math.max(-1, Math.min(1, (value - start) / size * 2 - 1));
-      card.style.setProperty('--news-tilt-x', `${-2 * position(clientY, top, height)}deg`);
-      card.style.setProperty('--news-tilt-y', `${2.5 * position(clientX, left, width)}deg`);
-    });
-  }
-
-  function resetTilt(event: PointerEvent<HTMLElement>) {
-    cancelAnimationFrame(frame.current);
-    event.currentTarget.style.removeProperty('--news-tilt-x');
-    event.currentTarget.style.removeProperty('--news-tilt-y');
-  }
-
-  return <article className="news-card motion-news-card" onPointerMove={tilt} onPointerLeave={resetTilt} onPointerCancel={resetTilt}>
+  return <article className="news-card">
     <div className="news-card-surface">
       <PublisherPhoto className="news-card-photo" src={story.imageHref} source={headline.publisherName || headline.sourceName || headline.publisher} />
       <Button variant="ghost" className="news-card-trigger" onClick={onOpen}>
@@ -346,7 +320,7 @@ function NewsFeed({ onSelect, busy, canAnalyze, cost, identity, signedIn }: Feed
       <Button onClick={archive.retry}>{zh ? '重试' : 'Retry'}</Button>
     </div>}
     {error && <div role="alert" className="news-feed-notice"><p>{error}</p><Button busy={refreshing} onClick={() => void load(true)}>{zh ? '重试' : 'Retry'}</Button></div>}
-    <div aria-busy={awaitingResults || refreshing || archive.loading}>
+    <div className={data ? 'news-feed-ready' : undefined} aria-busy={awaitingResults || refreshing || archive.loading}>
       {awaitingResults ? <NewsFeedSkeleton compact={!!archive.keyword} /> : stories.length > 0 ? <>
         <div className="news-card-grid">
           {visibleStories.map(story => <NewsCard key={story.headline.id} story={story} onOpen={() => setSelected(story)} />)}

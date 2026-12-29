@@ -27,10 +27,7 @@ export default function ErrorMessage({ message, onRetry }: ErrorMessageProps) {
       </div>
       {onRetry && (
         <div className="flex justify-end">
-          <Button variant="danger"
-            type="button"
-            onClick={onRetry}
-         >
+          <Button variant="secondary" onClick={onRetry}>
             {t('error.retry')}
           </Button>
         </div>

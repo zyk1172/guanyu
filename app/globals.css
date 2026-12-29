@@ -60,7 +60,7 @@ html[data-theme="night"] {
   --color-primary-hover: #76e6cb;
   --color-primary-soft: #193c36;
   --color-accent: #8ea4bd;
-  --color-danger: #d06b73;
+  --color-danger: #d87b83;
   --color-warning: #d4a35f;
   --color-success: #7db88d;
   --color-info: #7ab7d9;
@@ -113,7 +113,7 @@ html[data-theme="kids"] {
   --color-publisher: #396eb0;
   --color-chart-default: #5f7ea7;
   --color-chart-risk: #dc6262;
-  --color-chart-warning: #d98a20;
+  --color-chart-warning: var(--color-warning);
   --color-chart-positive: #24a366;
   --shadow-card: none;
   --radius-card: 12px;
