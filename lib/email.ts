@@ -243,6 +243,35 @@ export function scheduleEmailDelivery() {
   }
 }
 
+const REPORT_EMAIL_CATEGORIES = ['report_completed', 'audit_created'];
+const SKIPPED_REPORT_EMAIL = {
+  status: 'skipped',
+  error: '用户已关闭报告邮件通知。',
+  payloadEncrypted: null,
+};
+
+export async function setReportEmailPreference(userId: string, enabled: boolean) {
+  await ensureRuntimeSchema();
+  return prisma.$transaction(async (tx) => {
+    const user = await tx.user.update({
+      where: { id: userId },
+      data: { reportEmailEnabled: enabled },
+      select: { reportEmailEnabled: true },
+    });
+    if (!user.reportEmailEnabled) {
+      await tx.emailDelivery.updateMany({
+        where: {
+          userId,
+          category: { in: REPORT_EMAIL_CATEGORIES },
+          status: { in: ['pending', 'temporary_failure'] },
+        },
+        data: SKIPPED_REPORT_EMAIL,
+      });
+    }
+    return user.reportEmailEnabled;
+  });
+}
+
 export async function dispatchQueuedEmails(limit = 10) {
   const now = Date.now();
   await prisma.emailDelivery.updateMany({
@@ -266,6 +295,20 @@ export async function dispatchQueuedEmails(limit = 10) {
       data: { status: 'sending', attempts: { increment: 1 } },
     });
     if (!claim.count) return;
+    // The owner may have disabled report mail while this delivery was being claimed.
+    if (row.userId && REPORT_EMAIL_CATEGORIES.includes(row.category)) {
+      const user = await prisma.user.findUnique({
+        where: { id: row.userId },
+        select: { reportEmailEnabled: true },
+      });
+      if (!user?.reportEmailEnabled) {
+        await prisma.emailDelivery.update({
+          where: { id: row.id },
+          data: SKIPPED_REPORT_EMAIL,
+        });
+        return;
+      }
+    }
     const payload = decryptSecret(row.payloadEncrypted);
     if (!payload) {
       await prisma.emailDelivery.update({
@@ -443,9 +486,12 @@ export async function notifyUserPendingOrder(input: {
 export async function queueReportCompleted(tx: Prisma.TransactionClient, auditId: string) {
   const audit = await tx.audit.findUnique({
     where: { id: auditId },
-    select: { id: true, userId: true, reportLanguage: true, user: { select: { email: true, emailVerified: true } } },
+    select: {
+      id: true, userId: true, reportLanguage: true,
+      user: { select: { email: true, emailVerified: true, reportEmailEnabled: true } },
+    },
   });
-  if (!audit?.user.emailVerified) return;
+  if (!audit?.user.emailVerified || !audit.user.reportEmailEnabled) return;
   const reportUrl = appUrl(`/audits/${encodeURIComponent(audit.id)}`);
   await queueTrackedEmail({
     ...buildReportReadyEmail({ reportUrl, language: audit.reportLanguage || '' }),

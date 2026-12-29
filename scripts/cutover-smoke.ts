@@ -20,7 +20,8 @@ import { POST as batch } from '../app/api/audits/batch/route';
 import { POST as complete } from '../app/api/audits/[id]/completion/route';
 import { effectiveCreditCents, grantPointsDetailed } from '../lib/billing';
 import { POST as linkCode } from '../app/api/extension/link-code/route';
-import { queueReportCompleted } from '../lib/email';
+import { queueReportCompleted, queueTrackedEmail } from '../lib/email';
+import { PATCH as updateReportEmail } from '../app/api/account/report-email/route';
 import { prisma } from '../lib/prisma';
 import { beginServiceOperation, completeServiceOperation, failServiceOperation, recoverExpiredServiceOperations } from '../lib/service-operation';
 
@@ -212,6 +213,41 @@ try {
   assert.equal(notifications[0].recipient, `cutover-user-${tag}@example.test`);
   assert.ok(notifications[0].payloadEncrypted);
   const email = `cutover-user-${tag}@example.test`;
+  const reportEmailPath = '/api/account/report-email';
+  assert.equal((await updateReportEmail(new NextRequest(new URL(reportEmailPath, base), {
+    method: 'PATCH', headers: { origin: base }, body: JSON.stringify({ enabled: false }),
+  }))).status, 401);
+  assert.equal((await updateReportEmail(await request(reportEmailPath, owner, { enabled: 'false' }, 'PATCH'))).status, 400);
+  const securityMail = await prisma.$transaction(tx => queueTrackedEmail({
+    to: email, subject: 'Security mail fixture', html: '<p>Fixture</p>', category: 'security_notice', userId: owner,
+  }, tx));
+  await prisma.$transaction(tx => queueReportCompleted(tx, foreign.id));
+  const retrying = await prisma.emailDelivery.create({ data: {
+    userId: owner, auditId: nextId, category: 'report_completed', recipient: email, subject: 'Retry fixture',
+    status: 'temporary_failure', attempts: 1, payloadEncrypted: notifications[0].payloadEncrypted,
+  } });
+  const disable = await updateReportEmail(await request(reportEmailPath, owner, { enabled: false, userId: admin }, 'PATCH'));
+  assert.equal(disable.status, 200);
+  assert.deepEqual(await disable.json(), { enabled: false });
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: owner } })).reportEmailEnabled, false);
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: admin } })).reportEmailEnabled, true);
+  for (const id of [notifications[0].id, retrying.id]) {
+    const delivery = await prisma.emailDelivery.findUniqueOrThrow({ where: { id } });
+    assert.equal(delivery.status, 'skipped');
+    assert.equal(delivery.payloadEncrypted, null);
+  }
+  assert.equal((await prisma.emailDelivery.findUniqueOrThrow({ where: { id: securityMail.id } })).status, 'pending');
+  assert.equal(await prisma.emailDelivery.count({ where: { auditId: foreign.id, status: 'pending' } }), 1);
+  await prisma.$transaction(tx => queueReportCompleted(tx, nextId));
+  assert.equal(await prisma.emailDelivery.count({ where: { auditId: nextId } }), 2);
+
+  const enable = await updateReportEmail(await request(reportEmailPath, owner, { enabled: true }, 'PATCH'));
+  assert.equal(enable.status, 200);
+  assert.deepEqual(await enable.json(), { enabled: true });
+  await prisma.$transaction(tx => queueReportCompleted(tx, nextId));
+  assert.equal(await prisma.emailDelivery.count({ where: { auditId: nextId, status: 'pending' } }), 1);
+  assert.equal(await prisma.emailDelivery.count({ where: { auditId: nextId, status: 'skipped' } }), 2);
+
   const absent = `cutover-missing-${tag}@example.test`;
   const ip = getClientIp(await request('/api/login/send-code', owner));
   const bucket = `access:legacy-email-code:${privacyHmacHash(ip)}`;
@@ -283,7 +319,7 @@ try {
   assert.equal(linkResponses.filter(response => response.status === 200).length, 3);
   assert.equal(linkResponses.filter(response => response.status === 429).length, 1);
 
-  console.log('Cutover smoke passed: pagination, authorization, concurrent withdrawal, blocked deletion, quote confirmation, single refund, author outbox, uniform code limits, and password reset rollback.');
+  console.log('Cutover smoke passed: pagination, authorization, concurrent withdrawal, blocked deletion, quote confirmation, single refund, author outbox and report email opt-out, uniform code limits, and password reset rollback.');
 } finally {
   await prisma.emailDelivery.deleteMany({ where: { userId: { in: users } } });
   await prisma.user.deleteMany({ where: { id: { in: users } } });

@@ -13,6 +13,7 @@ const deliveryStatus: Record<string, string> = {
   failed: '提交失败',
   unknown: '状态未知',
   bounced: '退信',
+  skipped: '已跳过',
 };
 
 export default async function MailPage() {

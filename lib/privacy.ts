@@ -53,6 +53,7 @@ export async function exportUserData(userId: string) {
     user: {
       id: user.id,
       email: user.email,
+      reportEmailEnabled: user.reportEmailEnabled,
       name: user.name,
       image: user.image,
       gender: user.gender,

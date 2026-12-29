@@ -23,7 +23,8 @@ export function ensureRuntimeSchema() {
       `);
       await tx.$executeRawUnsafe(`
         ALTER TABLE "User"
-        ADD COLUMN IF NOT EXISTS "sessionVersion" INTEGER NOT NULL DEFAULT 1;
+        ADD COLUMN IF NOT EXISTS "sessionVersion" INTEGER NOT NULL DEFAULT 1,
+        ADD COLUMN IF NOT EXISTS "reportEmailEnabled" BOOLEAN NOT NULL DEFAULT true;
       `);
       await tx.$executeRawUnsafe(`
         ALTER TABLE "User"

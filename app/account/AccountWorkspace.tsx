@@ -9,6 +9,7 @@ import { Button, ButtonLink, Input, Panel, Select, Textarea } from '@/components
 import DeepseekSearchSettings from '@/components/DeepseekSearchSettings';
 import Header from '@/components/Header';
 import { useUiLanguage } from '@/components/LanguageProvider';
+import ReportEmailPreferences from './ReportEmailPreferences';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
 import { PlatformModelSelector } from '@/components/PlatformModelSelector';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
@@ -114,10 +115,11 @@ type RssSourceOption = {
   recommended?: boolean;
 };
 
-export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, view = 'account' }: {
+export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, reportEmailEnabled = true, view = 'account' }: {
   account: { id: string; email?: string | null; emailVerified?: boolean };
   isSuperAdmin: boolean;
   supportEmail?: string;
+  reportEmailEnabled?: boolean;
   view?: 'account' | 'system';
 }) {
   const { prompt, confirm, action } = useConfirmation();
@@ -1072,6 +1074,9 @@ export default function AccountWorkspace({ account, isSuperAdmin, supportEmail, 
           </div>
           </div>
         )}
+
+        {view === 'account' && <ReportEmailPreferences initialEnabled={reportEmailEnabled}
+          emailVerified={emailVerified} hidden={activeTab !== 'settings'} />}
 
         {/* 2. 模型与偏好设置面板 */}
         {activeTab === 'settings' && (
