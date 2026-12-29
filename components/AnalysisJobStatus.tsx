@@ -47,8 +47,16 @@ export default function AnalysisJobStatus({ progress, title, onResume, onResubmi
     <div role="status">
       <h2 ref={heading} id="analysis-job-heading" tabIndex={-1}
         className={`ui-panel-title flex scroll-mt-24 items-center gap-3 ${failed ? 'text-[var(--color-danger)]' : ''}`}>
-        {busy && <span className="motion-loading-dot h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--color-primary)]" aria-hidden="true" />}
-        {phase === 'running' ? copy.pending : t(`analysisJob.${phase}`)}
+        {busy && <span className="analysis-job-indicator" aria-hidden="true">
+          {phase === 'running' ? <span className="analysis-job-note">
+            <span className="analysis-job-note-line" />
+            <span className="analysis-job-note-line" />
+            <span className="analysis-job-note-line" />
+          </span> : <span className="motion-loading-dot h-2.5 w-2.5 rounded-full bg-[var(--color-primary)]" />}
+        </span>}
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          {phase === 'running' ? copy.pending : t(`analysisJob.${phase}`)}
+        </span>
       </h2>
     </div>
     {title && <p className="text-sm font-semibold [overflow-wrap:anywhere]">{title}</p>}
