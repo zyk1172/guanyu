@@ -174,7 +174,7 @@ test('background analysis resumes from a stored job and prioritizes an available
     getAnalysisJobResolution({ status: 'failed', error: 'provider failed' }),
     { kind: 'failed', error: 'provider failed' }
   );
-  assert.deepEqual(getAnalysisJobResolution({ status: 'running' }), { kind: 'pending' });
+  assert.deepEqual(getAnalysisJobResolution({ status: 'running' }), { kind: 'running' });
 });
 
 test('runtime schema bootstrap is opt-in so ordinary serverless requests never run DDL', () => {

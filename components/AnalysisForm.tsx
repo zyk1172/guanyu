@@ -225,7 +225,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!content.trim() || content.trim().length < 50) return;
+    if (isLoading || content.trim().length < 50) return;
     if (status !== 'authenticated') { signInWithDraft(); return; }
     if (shortage) { offerCreditRecharge(); return; }
     if (!analysisQuote || !canAnalyze) return;
@@ -265,7 +265,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
     <div className="news-analysis-panel">
       {draftNotice && <p role="status" className="mb-4 rounded-lg bg-[var(--color-primary-soft)] p-3 text-sm">{c[draftNotice]}</p>}
       <form onSubmit={handleSubmit} className="space-y-4">
-        {selectedNews && <div className="rounded-lg bg-[var(--color-surface-muted)] p-4"><p className="text-xs text-[var(--color-text-muted)]">{isLoading ? (language.startsWith('zh') ? '正在分析所选报道…' : 'Analyzing the selected article…') : isParsing ? (language.startsWith('zh') ? '正在读取报道正文…' : 'Reading article text…') : (language.startsWith('zh') ? '已选报道' : 'Selected article')}</p><h3 className="mt-1 break-words text-base font-semibold">{selectedNews.title}</h3><p className="mt-1 text-xs text-[var(--color-text-muted)]">{selectedNews.source}</p></div>}
+        {selectedNews && <div className="rounded-lg bg-[var(--color-surface-muted)] p-4"><p className="text-xs text-[var(--color-text-muted)]">{isParsing ? (language.startsWith('zh') ? '正在读取报道正文…' : 'Reading article text…') : (language.startsWith('zh') ? '已选报道' : 'Selected article')}</p><h3 className="mt-1 break-words text-base font-semibold">{selectedNews.title}</h3><p className="mt-1 text-xs text-[var(--color-text-muted)]">{selectedNews.source}</p></div>}
         <div className="space-y-2">
           <label htmlFor="article-url" className="ui-label ui-field-label">{language.startsWith('zh') ? '新闻链接（可选）' : 'Article link (optional)'}</label>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -289,7 +289,7 @@ export default function AnalysisForm({ onSubmit, isLoading, quoteRefresh = 0, ar
           </div>
         </details>
         <TaskBudget compact refresh={quoteRefresh} onAvailabilityChange={setCanAnalyze} onShortageChange={setShortage} onAnalysisQuoteChange={setAnalysisQuote} />
-        <Button variant="primary" type="submit" disabled={isLoading || isParsing || status === 'loading' || !isFormValid || (status === 'authenticated' && (!canAnalyze || !analysisQuote) && !shortage)} className="w-full">{isLoading ? t('form.analyzing') : status === 'authenticated' ? t('form.start') : c.continue}</Button>
+        <Button variant="primary" type="submit" disabled={isLoading || isParsing || status === 'loading' || !isFormValid || (status === 'authenticated' && (!canAnalyze || !analysisQuote) && !shortage)} className="w-full">{isLoading ? t('analysisJob.inProgress') : status === 'authenticated' ? t('form.start') : c.continue}</Button>
       </form>
 
     </div>
