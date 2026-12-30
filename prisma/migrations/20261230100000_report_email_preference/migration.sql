@@ -1,0 +1,1 @@
+ALTER TABLE "User" ADD COLUMN "reportEmailEnabled" BOOLEAN NOT NULL DEFAULT true;

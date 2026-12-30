@@ -181,6 +181,8 @@ Postgres 18 的持久化目录需要挂载到 `/var/lib/postgresql`，真实数�
 
 ## 后台任务与邮件
 
+账号管理的「模型设置 / 审视偏好 → 邮箱通知」可随时开启或关闭报告完成邮件。默认开启，邮件发送到已验证的账号邮箱。关闭后，等待发送或重试的报告邮件会取消。登录、账号安全和订单邮件各自独立。
+
 Docker 镜像默认运行后台派发，每轮处理待运行审视、邮件队列与过期预扣。Vercel 使用配置的每日定时任务回收，也保留提交后执行与状态读请求恢复。需要更短的 Vercel 回收周期时，可以从有调度能力的执行器调用 `/api/cron/privacy`，使用部署的 `CRON_SECRET` 鉴权。
 
 同时配置 SMTP 和 DirectMail 时，设置 `GUANYU_EMAIL_PROVIDER=smtp` 或 `GUANYU_EMAIL_PROVIDER=aliyun` 选择通道。管理员可在 `/admin/mail` 查看上游接受状态和追踪 ID，最终投递以收件服务器回执为准。

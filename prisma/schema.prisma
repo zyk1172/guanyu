@@ -12,6 +12,7 @@ model User {
   id                        String                    @id @default(cuid())
   email                     String                    @unique
   emailVerified             Boolean                   @default(false)
+  reportEmailEnabled        Boolean                   @default(true)
   password                  String // 密码
   role                      String                    @default("user") // user, super_admin
   isBanned                  Boolean                   @default(false)
@@ -269,7 +270,7 @@ model EmailDelivery {
   recipient    String
   subject      String
   provider     String?
-  status       String    @default("pending") // pending, sending, accepted, temporary_failure, failed, unknown
+  status       String    @default("pending") // pending, sending, accepted, temporary_failure, failed, unknown, skipped
   attempts     Int       @default(0)
   error        String?
   metadataJson String    @default("{}")
